@@ -248,7 +248,10 @@ internal static partial class QuotaTray
         using (var instance = new Mutex(true, @"Local\CodexQuotaNumberTray", out first))
         {
             if (!first) return;
-            SetProcessDPIAware(); Application.EnableVisualStyles(); Application.ThreadException += delegate {EndWatch("发生错误，已停止续作");};
+            SetProcessDPIAware(); Application.EnableVisualStyles(); Application.ThreadException += delegate {
+                if(schedule!=null)StopSchedule("发生错误，已停止续作");
+                else EndWatch("发生错误，已停止续作");
+            };
             using (var menu = new ContextMenuStrip())
             using (var firstIcon = new QuotaIcon(menu))
             using (var secondIcon = new QuotaIcon(menu))
@@ -270,11 +273,11 @@ internal static partial class QuotaTray
                 EventHandler refresh = async delegate
                 {
                     if (querying || scanning) return;
-                    querying = true; var selected=armed; long before=-1;
+                    querying = true; var selected=armed;
                     try
                     {
-                        if(selected!=null){var log=new FileInfo(selected.FileName);if(log.Exists)before=log.Length;} limits = await Task.Run((Func<Dictionary<int, Limit>>)ReadLimits);
-                        await TickResume(selected,limits,before); lastSuccess = DateTimeOffset.Now;
+                        limits = await Task.Run((Func<Dictionary<int, Limit>>)ReadLimits);
+                        await TickResume(selected,limits); lastSuccess = DateTimeOffset.Now;
                         status = "更新 " + lastSuccess.Value.ToString("HH:mm");
                     }
                     catch (Exception error)
@@ -292,24 +295,14 @@ internal static partial class QuotaTray
                 menu.Items.Add("退出", null, delegate { Application.ExitThread(); });
                 timer.Tick += refresh;
                 var poll=new System.Windows.Forms.Timer{Interval=5000};
-                DateTimeOffset retryAfter=DateTimeOffset.MinValue;
                 poll.Tick+=async delegate{
-                    var a=armed;
-                    if(a==null||!a.Loop||querying||scanning||editing||a.Sending||DateTimeOffset.UtcNow<retryAfter)return;
-                    try{
-                        if(new FileInfo(a.FileName).Length!=a.Offset){
-                            scanning=true;
-                            bool ok=await Task.Run(()=>ObserveLoop(a));
-                            if(a!=armed)return;
-                            if(!ok){EndWatch("任务变更或取消，已停止");return;}
-                            if(a.Turn!=null)stateLabel.Text="等待完成 · 还可发 "+a.Left+" 次";
-                        }
-                    }catch(Exception){if(a==armed)EndWatch("会话不可用，已停止");return;}
+                    if(schedule==null)return;
+                    if(DateTimeOffset.UtcNow>=schedule[0].Until){StopSchedule("已到截止时间，全部停止");return;}
+                    if(scanning||querying||editing)return;
+                    scanning=true;
+                    try{await PollSchedule(ReadLimits,SendOnce);}
+                    catch(Exception){StopSchedule("续作异常，已停止");}
                     finally{scanning=false;}
-                    if(!editing && a==armed && a.Turn==null && !a.Queued){
-                        retryAfter=DateTimeOffset.UtcNow.AddSeconds(20);
-                        refresh(null,EventArgs.Empty);
-                    }
                 };
                 poll.Start();
                 int layoutAttempts = 0;

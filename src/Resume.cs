@@ -34,7 +34,9 @@ internal static partial class QuotaTray {
     public long Offset;
     public DateTimeOffset Until=DateTimeOffset.UtcNow.AddDays(8);
     public Ticket Gate=new Ticket();
-        public bool Failed,Loop,Queued,ExpectText,Sending;
+        public bool Failed,Loop,Queued,ExpectText,Timed,Unlimited;
+    public volatile bool Cancelled;
+    public DateTimeOffset WaitUntil;
     public string Project,Previous;
     public int ShortFloor,Left=1;
     public DateTimeOffset AckBy;
@@ -124,12 +126,12 @@ internal static partial class QuotaTray {
  static readonly ToolStripMenuItem stateLabel=new ToolStripMenuItem("自动续作 · 未开启"){Enabled=false};
  static readonly ToolStripMenuItem stopWatch=new ToolStripMenuItem("取消本次续作"){Enabled=false};
  static void EndWatch(string msg){
-    armed=null;stopWatch.Enabled=false;stateLabel.Text=msg;
+    armed=null;EnableModes(true);stopWatch.Enabled=false;stateLabel.Text=msg;
  }
  const string Sent="已提交一次，请查看原会话"; static string SendOnce(Watch a){
     try{
         var exe=CodexExecutable();
-        if(!Path.IsPathRooted(exe)||!Valid(a.ThreadId)||DateTimeOffset.UtcNow>=a.Until || (a.Loop ? (a.Queued||a.Turn!=null||a.Left<1||new FileInfo(a.FileName).Length!=a.Offset) : (!Observe(a)||!a.Failed)))return "状态已变，不发送";
+        if(a.Cancelled||!Path.IsPathRooted(exe)||!Valid(a.ThreadId)||DateTimeOffset.UtcNow>=a.Until || (a.Loop ? (a.Queued||a.Turn!=null||a.Left<1||new FileInfo(a.FileName).Length!=a.Offset) : (!Observe(a)||!a.Failed)))return "状态已变，不发送";
         var args=a.Loop?"queue --thread "+a.ThreadId+" --message=继续":"queue --thread "+a.ThreadId+" --message=\"请继续刚才因额度耗尽而中断的任务。先检查已有进度，避免重复操作，保留原有权限边界。如任务已完成或被取消，请停止。\"";
         using(var proc=Process.Start(new ProcessStartInfo(exe,args){
             UseShellExecute=false,CreateNoWindow=true,WorkingDirectory=AppDomain.CurrentDomain.BaseDirectory,
@@ -143,10 +145,10 @@ internal static partial class QuotaTray {
         }
     }catch(Exception){return "发送未确认，不重试";}
  }
- static async Task TickResume(Watch a,Dictionary<int,Limit> limits,long before){
+ static async Task TickResume(Watch a,Dictionary<int,Limit> limits){
     if(editing||a==null||a!=armed)return;
     try{
-        if(a.Loop){await TickLoop(a,limits,before);return;} if(DateTimeOffset.UtcNow>a.Until || !await Task.Run(()=>Observe(a))){
+        if(DateTimeOffset.UtcNow>a.Until || !await Task.Run(()=>Observe(a))){
             if(a==armed)EndWatch("任务结束或变更，已取消");
             return;
         }
@@ -161,9 +163,9 @@ internal static partial class QuotaTray {
             return;
         }
         EndWatch("正在提交一次续作…");
-        recovery.Enabled=choose.Enabled=false;
+        EnableModes(false);
         try{stateLabel.Text=await Task.Run(()=>SendOnce(a));}
-        finally{recovery.Enabled=choose.Enabled=true;}
+        finally{EnableModes(true);}
     }catch(Exception){if(a==armed)EndWatch("日志读取异常，已取消");}
  }
  static bool ObserveLoop(Watch a){
@@ -176,6 +178,9 @@ internal static partial class QuotaTray {
                 continue;
             }
             if(Field(evt,"type")!="event_msg")continue;
+            if(kind=="error" && a.Timed && Field(p,"codex_error_info")=="usage_limit_exceeded" && a.Turn!=null){
+                a.Failed=true;continue;
+            }
             if(kind=="turn_aborted"||kind=="shutdown_complete"||kind=="user_message"||kind=="error")return false;
             if(kind=="task_started"){
                 var id=Field(p,"turn_id");
@@ -192,8 +197,11 @@ internal static partial class QuotaTray {
             }
             if(kind=="task_complete"){
                 object err;
-                if(a.Turn==null||a.ExpectText||Field(p,"turn_id")!=a.Turn||
-                    (p.TryGetValue("error",out err)&&err!=null)||string.IsNullOrWhiteSpace(Field(p,"last_agent_message")))return false;
+                if(a.Turn==null||a.ExpectText||Field(p,"turn_id")!=a.Turn)return false;
+                if(p.TryGetValue("error",out err)&&err!=null){
+                    if(!a.Timed||Field(err as Map,"codex_error_info")!="usage_limit_exceeded")return false;
+                    a.Failed=true;
+                }else if(!a.Failed&&string.IsNullOrWhiteSpace(Field(p,"last_agent_message")))return false;
                 a.Previous=a.Turn;a.Turn=null;
             }
         }
@@ -210,47 +218,123 @@ internal static partial class QuotaTray {
     return null;
  }
  static void MarkSent(Watch a){
-    a.Left--;a.Queued=true;a.AckBy=DateTimeOffset.UtcNow.AddMinutes(5);
+    if(!a.Timed&&!a.Unlimited)a.Left--;
+    a.Queued=true;a.AckBy=DateTimeOffset.UtcNow.AddMinutes(5);
  }
- static async Task TickLoop(Watch a,Dictionary<int,Limit> limits,long before){
-    if(a.Sending)return;
-    if(!await Task.Run(()=>ObserveLoop(a)) || DateTimeOffset.UtcNow>=a.Until||
-       ((a.Queued||a.ExpectText)&&DateTimeOffset.UtcNow>a.AckBy)){
-        if(armed==a)EndWatch("任务变更或未确认，已停止");return;
+ static List<Watch> schedule;
+ static int stoppedCount;
+ static DateTimeOffset nextCheck;
+ static string FinalStatus(Watch a,DateTimeOffset now){
+    if(a.Left!=0)return null;
+    if(a.Queued||a.ExpectText)return now>=a.AckBy?"末条回执未确认，已停止":"等待末条回执";
+    return a.Turn!=null?"等待最后一轮完成":"最后一轮已完成";
+ }
+ static bool CanRepeat(Watch a,Dictionary<int,Limit> limits,DateTimeOffset now){
+    if(!a.Timed || a.Cancelled || now>=a.Until || a.Turn!=null || a.Queued || a.ExpectText)return false;
+    Limit h,w;
+    if(!limits.TryGetValue(300,out h)||!limits.TryGetValue(10080,out w)||h.Resets<=now||w.Resets<=now)return false;
+    if(w.Remaining<=0 || h.Remaining<=a.ShortFloor){
+        var due=w.Remaining<=0?w.Resets:h.Resets;
+        if(due>a.WaitUntil)a.WaitUntil=due;
+        return false;
     }
-    if(editing||a!=armed)return;
-    var reason=Block(a,limits,DateTimeOffset.UtcNow);
-    if(reason!=null){EndWatch(reason);return;}
-    stateLabel.Text=(a.Queued||a.ExpectText?"等待回执":a.Turn!=null?"等待完成":"复核额度")+" · 还可发 "+a.Left+" 次";
-    if(a.Turn!=null||a.Queued||a.ExpectText||before!=a.Offset)return;
-    a.Sending=true;choose.Enabled=setting.Enabled=stopWatch.Enabled=recovery.Enabled=false;
-    stateLabel.Text="正在提交「继续」…";
-    string result;
-    try{result=await Task.Run(()=>SendOnce(a));}
-    finally{a.Sending=false;choose.Enabled=setting.Enabled=recovery.Enabled=true;stopWatch.Enabled=armed!=null;}
-    if(a!=armed)return;
-    if(result!=Sent){EndWatch(result);return;}
-    MarkSent(a);
-    if(a.Left==0)EndWatch("已提交最后一条，次数已用完");
-    else stateLabel.Text="等待回执 · 还可发 "+a.Left+" 次";
+    // A quota error alone does not establish that a new quota window has started.
+    if(now<a.WaitUntil || (a.Failed && a.WaitUntil==DateTimeOffset.MinValue))return false;
+    a.Failed=false;a.WaitUntil=DateTimeOffset.MinValue;
+    return true;
+ }
+ static void EnableModes(bool enabled){
+    choose.Enabled=recovery.Enabled=enabled;
+ }
+ static void StopSchedule(string message){
+    if(schedule==null)return;
+    foreach(var a in schedule)a.Cancelled=true;
+    schedule=null;
+    EnableModes(true);setting.Enabled=true;
+    stopWatch.Text="取消本次续作";EndWatch(message);
+ }
+ static void StartSchedule(List<Watch> selected,DateTimeOffset until,int reserve,bool timed,int count){
+    if(armed!=null||schedule!=null||selected.Count==0||until<=DateTimeOffset.Now||
+       selected.Any(a=>!String.Equals(a.Project,selected[0].Project,StringComparison.OrdinalIgnoreCase)))return;
+    foreach(var a in selected){
+        a.Loop=true;a.Timed=timed;a.ShortFloor=reserve;a.Until=until;
+        a.Unlimited=count==0;a.Left=Math.Max(1,count);
+    }
+    schedule=selected;stoppedCount=0;nextCheck=DateTimeOffset.MinValue;
+    EnableModes(false);setting.Enabled=false;
+    stopWatch.Enabled=true;stopWatch.Text="停止本项目全部续作";
+    stateLabel.Text=timed?"定时续作 · 截止 "+until.ToString("MM/dd HH:mm"):"准备续作 · "+selected.Count+" 个会话";
+ }
+ static async Task PollSchedule(Func<Dictionary<int,Limit>> read,Func<Watch,string> send){
+    var list=schedule;
+    if(list==null)return;
+    var until=list[0].Until;
+    var now=DateTimeOffset.UtcNow;
+    if(now>=until){StopSchedule("已到截止时间，全部停止");return;}
+    var ready=new List<Watch>();
+    foreach(var a in list.ToArray()){
+        bool ok=false;
+        try{ok=await Task.Run(()=>ObserveLoop(a));}catch(Exception){}
+        if(schedule!=list)return;
+        if(!ok||((a.Queued||a.ExpectText)&&DateTimeOffset.UtcNow>=a.AckBy)){
+            list.Remove(a);stoppedCount++;continue;
+        }
+        if(a.Turn!=null||a.Queued||a.ExpectText)continue;
+        if(a.Left==0){list.Remove(a);continue;}
+        if(now>=a.WaitUntil)ready.Add(a);
+    }
+    if(list.Count==0){
+        StopSchedule(stoppedCount>0?"会话变更或未确认，已停止":"最后一轮已完成");return;
+    }
+    if(ready.Count>0&&now>=nextCheck){
+        nextCheck=now.AddSeconds(30);
+        foreach(var a in ready){
+            if(DateTimeOffset.UtcNow>=until){StopSchedule("已到截止时间，全部停止");return;}
+            Dictionary<int,Limit> snapshot;
+            try{snapshot=await Task.Run(read);}
+            catch(Exception){if(schedule==list)stateLabel.Text="额度查询失败，稍后复查";return;}
+            if(schedule!=list)return;
+            if(a.Timed){
+                if(!CanRepeat(a,snapshot,DateTimeOffset.UtcNow))continue;
+            }else{
+                var reason=Block(a,snapshot,DateTimeOffset.UtcNow);
+                if(reason!=null){StopSchedule(reason);return;}
+            }
+            var result=await Task.Run(()=>send(a));
+            if(schedule!=list)return;
+            if(result==Sent)MarkSent(a);
+            else{list.Remove(a);stoppedCount++;}
+        }
+        if(list.Count==0){StopSchedule("提交未确认，全部停止");return;}
+        if(ready.All(a=>a.Queued))nextCheck=DateTimeOffset.MinValue;
+    }
+    if(DateTimeOffset.UtcNow>=until){StopSchedule("已到截止时间，全部停止");return;}
+    int waiting=list.Count(a=>a.WaitUntil>DateTimeOffset.UtcNow||a.Failed);
+    var first=list[0];
+    string mode=first.Timed?until.ToLocalTime().ToString("MM/dd HH:mm")+" 截止":
+        first.Unlimited?"按额度停止":list.Count==1?"还可发 "+first.Left+" 次":"按次数或额度停止";
+    stateLabel.Text=(list.Count==1?FinalStatus(first,DateTimeOffset.UtcNow):null)??
+        (list.Count+" 个会话 · "+mode+(waiting>0?" · 等额度 "+waiting:"")+
+        (stoppedCount>0?" · 已停 "+stoppedCount:""));
  }
  static readonly ToolStripMenuItem choose=new ToolStripMenuItem("按项目选择对话");
  static readonly ToolStripMenuItem recovery=new ToolStripMenuItem("仅耗尽后恢复一次");
- static void Fill(ToolStripMenuItem root,bool loop,EventHandler refresh){
+ static void FillRecovery(ToolStripMenuItem root,EventHandler refresh){
     StyleMenu(root.DropDown);
     root.DropDownItems.Add("读取中…");
     root.DropDownOpening+=delegate{
         while(root.DropDownItems.Count>0){var old=root.DropDownItems[0];root.DropDownItems.RemoveAt(0);old.Dispose();}
         try{
-            foreach(var group in Active().Where(x=>loop||x.Turn!=null).GroupBy(x=>x.Project,StringComparer.OrdinalIgnoreCase)){
-                var project=new ToolStripMenuItem(group.Key.Replace("&","&&")+"   ("+group.Count()+")");
+            foreach(var group in Active().Where(x=>x.Turn!=null).GroupBy(x=>x.Project,StringComparer.OrdinalIgnoreCase)){
+                var path=group.Key.Length>32?"…"+group.Key.Substring(group.Key.Length-31):group.Key;
+                var project=new ToolStripMenuItem(path.Replace("&","&&")+"   ("+group.Count()+")"){ToolTipText=group.Key};
                 StyleMenu(project.DropDown);
                 root.DropDownItems.Add(project);
                 foreach(var item in group){
-                    var a=item;a.Loop=loop;
+                    var a=item;
                     project.DropDownItems.Add((a.Turn==null?"空闲   ":"运行   ")+a.Label,null,delegate{
                         if(!Configure(a))return;
-                        armed=a;stopWatch.Enabled=true;stateLabel.Text="监测中 · "+a.Label;refresh(null,EventArgs.Empty);
+                        armed=a;EnableModes(false);stopWatch.Enabled=true;stateLabel.Text="监测中 · "+a.Label;refresh(null,EventArgs.Empty);
                     });
                 }
             }
@@ -263,7 +347,19 @@ internal static partial class QuotaTray {
     setting.Click+=delegate{Configure(null);};
     menu.Items.Add(stateLabel);menu.Items.Add(choose);menu.Items.Add(recovery);menu.Items.Add(stopWatch);
     menu.Items.Add(new ToolStripSeparator());
-    stopWatch.Click+=delegate{EndWatch("已取消后续发送");};
-    Fill(choose,true,refresh);Fill(recovery,false,refresh);
+    stopWatch.Click+=delegate{
+        if(schedule!=null)StopSchedule("本项目已停止");else EndWatch("已取消后续发送");
+    };
+    choose.Click+=delegate{
+        if(armed!=null||schedule!=null)return;
+        editing=true;
+        try{
+            var area=Screen.FromRectangle(menu.Bounds).WorkingArea;
+            ShowSchedule(Active(),area);
+        }
+        catch(Exception){stateLabel.Text="无法打开续作窗口，请检查会话";}
+        finally{editing=false;}
+    };
+    FillRecovery(recovery,refresh);
  }
 }

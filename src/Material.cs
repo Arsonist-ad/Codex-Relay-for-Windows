@@ -1,5 +1,7 @@
 using System;
 using System.IO;
+using System.Linq;
+using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Windows.Forms;
@@ -52,7 +54,25 @@ internal static partial class QuotaTray {
         menu.Renderer=new MenuSkin();menu.BackColor=Surface;menu.ForeColor=Ink;
         menu.Font=new Font("Microsoft YaHei UI",10);menu.Padding=new Padding(5,7,5,7);
         var drop=menu as ToolStripDropDownMenu;
-        if(drop!=null)drop.ShowImageMargin=false;
+        if(drop!=null){
+            drop.ShowImageMargin=false;
+            drop.Opened+=delegate{
+                var owner=drop.OwnerItem==null?null:drop.OwnerItem.Owner;
+                var area=Screen.FromRectangle((owner??drop).Bounds).WorkingArea;
+                // WinForms considers the adjacent monitor usable for cascading menus.
+                if(owner!=null && !area.Contains(drop.Bounds)){
+                    int x=owner.Left-area.Left>=area.Right-owner.Right?owner.Left-drop.Width:owner.Right;
+                    drop.Location=new Point(Math.Max(area.Left,Math.Min(x,area.Right-drop.Width)),
+                        Math.Max(area.Top,Math.Min(drop.Top,area.Bottom-drop.Height)));
+                }
+                var direction=drop.Left-area.Left>=area.Right-drop.Right
+                    ?ToolStripDropDownDirection.Left:ToolStripDropDownDirection.Right;
+                foreach(ToolStripItem item in drop.Items){
+                    var child=item as ToolStripMenuItem;
+                    if(child!=null && child.HasDropDownItems)child.DropDownDirection=direction;
+                }
+            };
+        }
         menu.ItemAdded+=delegate(object sender,ToolStripItemEventArgs e){
             if(e.Item is ToolStripMenuItem)e.Item.Padding=new Padding(10,8,12,8);
         };
@@ -171,6 +191,88 @@ internal static partial class QuotaTray {
             else Location=new Point(Left+e.X-drag.X,Top+e.Y-drag.Y);
         }
         protected override void OnMouseUp(MouseEventArgs e){Capture=false;sliding=false;}
+    }
+    sealed class ScheduleForm:Form {
+        readonly ComboBox project=new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList};
+        readonly CheckedListBox chats=new CheckedListBox{CheckOnClick=true,HorizontalScrollbar=true,
+            IntegralHeight=false,BackColor=PanelColor,ForeColor=Ink,BorderStyle=BorderStyle.None};
+        readonly DateTimePicker end=new DateTimePicker{Format=DateTimePickerFormat.Custom,CustomFormat="yyyy-MM-dd HH:mm",ShowUpDown=true};
+        readonly NumericUpDown reserve=new NumericUpDown{Minimum=0,Maximum=100,Value=floor};
+        readonly RadioButton timed=new RadioButton{Text="① 持续到指定时间",ForeColor=Lilac};
+        readonly RadioButton limited=new RadioButton{Text="② 达到额度或次数就停",ForeColor=Lilac,Checked=true};
+        readonly CheckBox cap=new CheckBox{Text="每会话上限（次）",Checked=true};
+        readonly NumericUpDown count=new NumericUpDown{Minimum=1,Maximum=99,Value=1};
+        readonly Chip start=new Chip("开始续作",true);
+        public bool Timed {get{return timed.Checked;}}
+        public int CountLimit {get{return Timed||!cap.Checked?0:(int)count.Value;}}
+        readonly Label hint=new Label{ForeColor=Lilac};
+        readonly List<Watch> rows=new List<Watch>();
+        public List<Watch> Selected {get{return chats.CheckedIndices.Cast<int>().Select(i=>rows[i]).ToList();}}
+        public DateTimeOffset Until {get{return new DateTimeOffset(end.Value.Date.AddHours(end.Value.Hour).AddMinutes(end.Value.Minute));}}
+        public int Reserve {get{return (int)reserve.Value;}}
+        public ScheduleForm(List<Watch> all,Rectangle area){
+            Text="按项目选择对话";BackColor=Surface;ForeColor=Ink;
+            Font=new Font("Microsoft YaHei UI",10);FormBorderStyle=FormBorderStyle.FixedDialog;
+            MaximizeBox=MinimizeBox=false;AutoScaleMode=AutoScaleMode.None;
+            StartPosition=FormStartPosition.Manual;
+
+            float scale;
+            using(var g=CreateGraphics())scale=g.DpiX/96f;
+            Func<int,int> px=n=>(int)Math.Round(n*scale);
+            int height=Math.Min(628,(int)((area.Height-84)/scale));
+            height=Math.Max(510,height);
+            ClientSize=new Size(px(560),px(height));
+            Action<Control,int,int,int,int> put=(c,x,top,w,h)=>{c.SetBounds(px(x),px(top),px(w),px(h));Controls.Add(c);};
+            put(new Label{Text="选择一个项目",ForeColor=Lilac},22,14,490,24);
+            put(project,22,40,516,32);
+            put(new Label{Text="勾选会话 · 空闲时直接发，运行中等本轮结束"},22,79,516,26);
+            put(chats,22,107,516,height-438);
+            int y=height-320;
+            put(timed,22,y,248,32);put(limited,288,y,250,32);
+            put(end,22,y+40,244,32);
+            end.Value=DateTime.Today.AddHours(7).AddDays(DateTime.Now.Hour<7?0:1);
+            put(cap,288,y+38,192,32);put(count,480,y+40,58,32);
+            put(new Label{Text="本次保留 5 小时额度（%）"},22,y+93,238,28);
+            put(reserve,288,y+90,250,32);
+            var description=new Label{ForeColor=Sub};
+            put(description,22,y+133,516,76);
+            put(hint,22,y+215,516,28);
+            var cancel=new Chip("取消",false){DialogResult=DialogResult.Cancel};
+            put(cancel,246,y+246,110,40);put(start,374,y+246,164,40);
+            CancelButton=cancel;
+            EventHandler update=delegate{
+                end.Enabled=Timed;cap.Enabled=!Timed;count.Enabled=!Timed&&cap.Checked;
+                description.Text=Timed
+                    ?"每轮完成后发送「继续」，不限次数。达到保留额度或周额度耗尽时等重置，到点停止发送，不中断当前轮。时间按本机时区。"
+                    :"每轮完成后发送「继续」。达到保留额度、周额度耗尽或次数用完即停止。取消勾选可不限次数，保留设为 0% 可用至耗尽。";
+            };
+            timed.CheckedChanged+=update;cap.CheckedChanged+=update;update(null,EventArgs.Empty);
+            project.SelectedIndexChanged+=delegate{
+                rows.Clear();chats.Items.Clear();
+                foreach(var a in all.Where(a=>String.Equals(a.Project,project.SelectedItem as string,StringComparison.OrdinalIgnoreCase))){
+                    rows.Add(a);chats.Items.Add((a.Turn==null?"空闲   ":"运行   ")+a.Label.Replace("&&","&"));
+                }
+                hint.Text="请勾选要续作的会话";start.Enabled=false;
+            };
+            chats.ItemCheck+=delegate(object sender,ItemCheckEventArgs e){
+                int selectedCount=chats.CheckedItems.Count+(e.NewValue==CheckState.Checked?1:-1);
+                start.Enabled=selectedCount>0;hint.Text="已选 "+selectedCount+" 个会话";
+            };
+            start.Click+=delegate{
+                if(Timed && Until<=DateTimeOffset.Now){hint.Text="请选择未来的截止时间";return;}
+                if(Selected.Count>0)DialogResult=DialogResult.OK;
+            };
+            start.Enabled=false;hint.Text="没有可用的本地会话";
+            foreach(var path in all.Select(a=>a.Project).Distinct(StringComparer.OrdinalIgnoreCase))project.Items.Add(path);
+            if(project.Items.Count>0)project.SelectedIndex=0;
+
+            Location=new Point(area.Left+(area.Width-Width)/2,area.Top+(area.Height-Height)/2);
+        }
+    }
+    static void ShowSchedule(List<Watch> all,Rectangle area){
+        using(var dialog=new ScheduleForm(all,area)){
+            if(dialog.ShowDialog()==DialogResult.OK)StartSchedule(dialog.Selected,dialog.Timed?dialog.Until:DateTimeOffset.Now.AddDays(8),dialog.Reserve,dialog.Timed,dialog.CountLimit);
+        }
     }
     static void Caption(){setting.Text="5 小时额度保护    "+floor+"%";}
     static bool editing; static bool Configure(Watch a){editing=true;try{return Edit(a);}finally{editing=false;}} static bool Edit(Watch a){
