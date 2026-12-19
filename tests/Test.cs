@@ -147,7 +147,7 @@ internal static partial class QuotaTray {
     StartSchedule(new System.Collections.Generic.List<Watch>{selected},now.AddHours(2),30,true,0);
     limits[300].Remaining=0;tick();
     Assert(schedules.Count==1&&sent==2&&selected.WaitUntil>now,"timed pauses at exhaustion");
-    Assert(schedules[0].Status.Contains("等额度至")&&TrayScheduleHint().Contains("等额度 1 个会话"),"waiting shows reset time and tray hint");
+    Assert(schedules[0].Status.Contains("等额度至")&&stateLabel.Text.Contains("等额度至")&&TrayScheduleHint().Contains("等额度 1 个会话"),"waiting shows reset time in menu and tray hint");
     selected.WaitUntil=now.AddSeconds(-1);nextCheck=DateTimeOffset.MinValue;
     limits[300].Remaining=85;tick();
     Assert(sent==3&&selected.Queued,"timed resumes after reset");
@@ -265,7 +265,11 @@ internal static partial class QuotaTray {
   Assert(!weekly.Ready(t.AddDays(1),80,90,t.AddDays(1.1),t.AddDays(8)),"both windows protected");
   using(var menu=new System.Windows.Forms.ContextMenuStrip()){
     StyleMenu(menu);AddResume(menu,delegate{});
-    Assert(menu.Items.Count==7 && !stopWatch.Enabled && armed==null,"menu defaults off");
+    Assert(menu.Items.Count==10 && !stopWatch.Enabled && armed==null,"menu defaults off");
+    UpdateQuotaMenu(new System.Collections.Generic.Dictionary<int,Limit>{
+      {300,new Limit{Remaining=30,Resets=DateTimeOffset.Now.AddHours(2)}},
+      {10080,new Limit{Remaining=70,Resets=DateTimeOffset.Now.AddDays(3)}}});
+    Assert(quotaLine.Text.StartsWith("5 小时 ")&&quotaLine.Text.Contains("重置")&&weekLine.Text.StartsWith("每周 ")&&weekLine.Text.Contains("重置"),"quota reset times appear in menu");
     var stub=new System.Collections.Generic.List<Watch>{new Watch{Project="Direct",Label="直接停止"}};
     StartSchedule(stub,DateTimeOffset.UtcNow.AddHours(2),30,false,1);
     Assert(stopWatch.Enabled&&stopWatch.Text=="当前续作项目（1）"&&stopWatch.DropDownItems.Count==3,"single project listed in submenu");

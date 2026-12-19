@@ -124,7 +124,16 @@ internal static partial class QuotaTray {
  }
  static Watch armed;
  static readonly ToolStripMenuItem stateLabel=new ToolStripMenuItem("自动续作 · 未开启"){Enabled=false};
+ static readonly ToolStripMenuItem quotaLine=new ToolStripMenuItem("5 小时额度：查询中…"){Enabled=false};
+ static readonly ToolStripMenuItem weekLine=new ToolStripMenuItem("每周额度：查询中…"){Enabled=false};
  static readonly ToolStripMenuItem stopWatch=new ToolStripMenuItem("取消本次续作"){Enabled=false};
+ static void UpdateQuotaMenu(Dictionary<int,Limit> limits){
+    Limit h,w;
+    quotaLine.Text=limits!=null&&limits.TryGetValue(300,out h)
+        ?"5 小时 "+h.Remaining+"% · "+h.Resets.ToLocalTime().ToString("MM/dd HH:mm")+" 重置":"5 小时额度 --";
+    weekLine.Text=limits!=null&&limits.TryGetValue(10080,out w)
+        ?"每周 "+w.Remaining+"% · "+w.Resets.ToLocalTime().ToString("MM/dd HH:mm")+" 重置":"每周额度 --";
+ }
  static void EndWatch(string msg){
      armed=null;stateLabel.Text=msg;RefreshMenuState();
  }
@@ -266,15 +275,26 @@ internal static partial class QuotaTray {
     if(schedules.Count==0)return;
     int total=0;foreach(var run in schedules)total+=run.Watches.Count;
     stateLabel.Text="续作中 · "+schedules.Count+" 个项目 · "+total+" 个会话";
+    DateTimeOffset earliest;int waiting=WaitingWatches(out earliest);
+    if(waiting>0)stateLabel.Text+=earliest<DateTimeOffset.MaxValue?" · 等额度至 "+earliest.ToLocalTime().ToString("MM/dd HH:mm"):" · 等额度";
     NotifyTrayIcons();
+ }
+ static int WaitingWatches(out DateTimeOffset earliest){
+    earliest=DateTimeOffset.MaxValue;
+    int waiting=0;var now=DateTimeOffset.UtcNow;
+    foreach(var run in schedules)foreach(var a in run.Watches){
+        if(a.WaitUntil>now||a.Failed){
+            waiting++;
+            if(a.WaitUntil>now&&a.WaitUntil<earliest)earliest=a.WaitUntil;
+        }
+    }
+    return waiting;
  }
  static Action TrayIconsChanged;
  static void NotifyTrayIcons(){var handler=TrayIconsChanged;if(handler!=null)try{handler();}catch(Exception){}}
  static string TrayScheduleHint(){
-    var now=DateTimeOffset.UtcNow;
     if(schedules.Count>0){
-        int waiting=0;
-        foreach(var run in schedules)foreach(var a in run.Watches)if(a.WaitUntil>now||a.Failed)waiting++;
+        DateTimeOffset earliest;int waiting=WaitingWatches(out earliest);
         if(waiting==0)return "续作 "+schedules.Count+" 个项目";
         return "等额度 "+waiting+" 个会话";
     }
@@ -455,7 +475,10 @@ internal static partial class QuotaTray {
     };
  }
  static void AddResume(ContextMenuStrip menu,EventHandler refresh){
-    menu.Items.Add(new ToolStripSeparator());Caption();menu.Items.Add(setting);
+    menu.Items.Add(new ToolStripSeparator());
+    menu.Items.Add(quotaLine);menu.Items.Add(weekLine);
+    menu.Items.Add(new ToolStripSeparator());
+    Caption();menu.Items.Add(setting);
     setting.Click+=delegate{Configure(null);};
     menu.Items.Add(stateLabel);menu.Items.Add(choose);menu.Items.Add(recovery);menu.Items.Add(stopWatch);
     menu.Items.Add(new ToolStripSeparator());

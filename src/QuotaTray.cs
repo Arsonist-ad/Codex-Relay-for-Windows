@@ -280,6 +280,7 @@ internal static partial class QuotaTray
                         limits = await Task.Run((Func<Dictionary<int, Limit>>)ReadLimits);
                         await TickResume(selected,limits); lastSuccess = DateTimeOffset.Now;
                         status = "更新 " + lastSuccess.Value.ToString("HH:mm");
+                        UpdateQuotaMenu(limits);
                     }
                     catch (Exception error)
                     {
@@ -287,6 +288,7 @@ internal static partial class QuotaTray
                               error is InvalidOperationException || error is ArgumentException || error is FormatException ||
                               error is OverflowException || error is UnauthorizedAccessException)) throw;
                         status = lastSuccess.HasValue ? "查询失败 · 上次 " + lastSuccess.Value.ToString("HH:mm") : "查询失败";
+                        if(!lastSuccess.HasValue)UpdateQuotaMenu(null);
                     }
                     finally { querying = false; }
                     updateIcons();
