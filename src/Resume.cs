@@ -264,38 +264,43 @@ internal static partial class QuotaTray {
  }
  static void UpdateScheduleStatus(){
     if(schedules.Count==0)return;
-    if(schedules.Count>1){
-        int total=0;foreach(var run in schedules)total+=run.Watches.Count;
-        stateLabel.Text="续作中 · "+schedules.Count+" 个项目 · "+total+" 个会话";return;
-    }
-    stateLabel.Text=schedules[0].Status;
+    int total=0;foreach(var run in schedules)total+=run.Watches.Count;
+    stateLabel.Text="续作中 · "+schedules.Count+" 个项目 · "+total+" 个会话";
  }
  static void DeferMenuAction(Action action){
     System.Windows.Forms.Timer timer=new System.Windows.Forms.Timer{Interval=1};
     timer.Tick+=delegate{timer.Stop();timer.Dispose();action();};
     timer.Start();
  }
+ static void BuildProjectMenu(){
+    ClearMenuItems(stopWatch.DropDownItems);
+    if(schedules.Count==0)return;
+    foreach(var run in schedules.ToArray()){
+        var target=run;
+        var item=new ToolStripMenuItem("停止「"+ProjectLeaf(run.Project)+"」  ·  "+run.Status){ToolTipText=run.Project+"  —  点击停止此项目的后续发送"};
+        item.Click+=delegate{DeferMenuAction(delegate{StopRun(target,"已停止「"+ProjectLeaf(target.Project)+"」的续作");});};
+        stopWatch.DropDownItems.Add(item);
+    }
+    stopWatch.DropDownItems.Add(new ToolStripSeparator());
+    var all=new ToolStripMenuItem("停止全部续作（"+schedules.Count+" 个项目）");
+    all.Click+=delegate{DeferMenuAction(delegate{StopSchedule("已停止全部续作");});};
+    stopWatch.DropDownItems.Add(all);
+ }
  static void RefreshMenuState(){
     bool running=schedules.Count>0;
     choose.Enabled=armed==null&&!recoveryBusy;
     recovery.Enabled=!running&&armed==null&&!recoveryBusy;
     setting.Enabled=!running;
-    stopWatch.Enabled=running||armed!=null;
-    ClearMenuItems(stopWatch.DropDownItems);
-    if(schedules.Count>1){
-        stopWatch.Text="停止续作…";
-        var all=new ToolStripMenuItem("停止全部续作（"+schedules.Count+" 个项目）");
-        all.Click+=delegate{DeferMenuAction(delegate{StopSchedule("已停止全部续作");});};
-        stopWatch.DropDownItems.Add(all);
-        stopWatch.DropDownItems.Add(new ToolStripSeparator());
-        foreach(var run in schedules.ToArray()){
-            var target=run;
-            var item=new ToolStripMenuItem("停止「"+ProjectLeaf(run.Project)+"」 · "+run.Watches.Count+" 个会话");
-            item.Click+=delegate{DeferMenuAction(delegate{StopRun(target,"已停止「"+ProjectLeaf(target.Project)+"」的续作");});};
-            stopWatch.DropDownItems.Add(item);
-        }
-    }else stopWatch.Text=running?"停止本项目全部续作":"取消本次续作";
-    if(running)UpdateScheduleStatus();
+    if(running){
+        stopWatch.Enabled=true;
+        stopWatch.Text="当前续作项目（"+schedules.Count+"）";
+        BuildProjectMenu();
+        UpdateScheduleStatus();
+    }else{
+        ClearMenuItems(stopWatch.DropDownItems);
+        stopWatch.Text="取消本次续作";
+        stopWatch.Enabled=armed!=null;
+    }
  }
  static void StopRun(ScheduleRun run,string message){
     if(run==null||!schedules.Remove(run))return;
@@ -428,8 +433,9 @@ internal static partial class QuotaTray {
     menu.Items.Add(stateLabel);menu.Items.Add(choose);menu.Items.Add(recovery);menu.Items.Add(stopWatch);
     menu.Items.Add(new ToolStripSeparator());
     StyleMenu(stopWatch.DropDown);
+    stopWatch.DropDownOpening+=delegate{if(schedules.Count>0)BuildProjectMenu();};
     stopWatch.Click+=delegate{
-        if(schedules.Count>0)StopSchedule("本项目已停止");else EndWatch("已取消后续发送");
+        if(schedules.Count==0)EndWatch("已取消后续发送");
     };
     choose.Click+=delegate{
         if(armed!=null||recoveryBusy)return;

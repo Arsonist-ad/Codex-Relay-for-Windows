@@ -181,7 +181,8 @@ internal static partial class QuotaTray {
       Assert(schedules.Count==1&&schedules[0].Project=="D:\\One","first project scheduled");
       StartSchedule(new System.Collections.Generic.List<Watch>{other},DateTimeOffset.UtcNow.AddHours(2),30,false,1);
       Assert(schedules.Count==2&&schedules[1].Project=="D:\\Second","second project starts while first runs");
-      Assert(choose.Enabled&&stopWatch.Enabled&&stopWatch.DropDownItems.Count==4,"multi-project menu states");
+      Assert(choose.Enabled&&stopWatch.Enabled&&stopWatch.Text=="当前续作项目（2）"&&stopWatch.DropDownItems.Count==4,"multi-project menu states");
+      Assert(stateLabel.Text=="续作中 · 2 个项目 · 2 个会话","multi-project status summary");
       var duplicate=Candidate(path);duplicate.Project="D:\\One";
       StartSchedule(new System.Collections.Generic.List<Watch>{duplicate},DateTimeOffset.UtcNow.AddHours(2),30,false,1);
       Assert(schedules.Count==2,"reject duplicate active project");
@@ -189,11 +190,13 @@ internal static partial class QuotaTray {
       Assert(multiSent==2&&first.Queued&&other.Queued,"both projects send independently");
       Assert(stopWatch.DropDownItems.Count==4,"multi-project stop menu");
       var stoppedRun=schedules[0];var keptRun=schedules[1];
-      stopWatch.DropDownItems[2].PerformClick();
+      Assert(stopWatch.DropDownItems[0].Text.Contains("One")&&stopWatch.DropDownItems[1].Text.Contains("Second"),"project menu lists both projects");
+      stopWatch.DropDownItems[0].PerformClick();
       for(int wait=0;wait<20&&schedules.Count>1;wait++){Application.DoEvents();System.Threading.Thread.Sleep(15);}
       Assert(schedules.Count==1&&schedules[0]==keptRun&&stoppedRun.Watches.All(w=>w.Cancelled)&&!other.Cancelled,"stop one project keeps the other");
-      Assert(stopWatch.DropDownItems.Count==0,"single project uses direct stop");
-      StopSchedule("stop all");
+      Assert(stopWatch.Text=="当前续作项目（1）"&&stopWatch.DropDownItems.Count==3&&stopWatch.DropDownItems[0].Text.Contains("Second"),"remaining project stays in submenu");
+      stopWatch.DropDownItems[2].PerformClick();
+      for(int wait=0;wait<20&&schedules.Count>0;wait++){Application.DoEvents();System.Threading.Thread.Sleep(15);}
       Assert(schedules.Count==0&&other.Cancelled,"stop all clears remaining projects");
     }finally{File.Delete(path2);}
   }finally{File.Delete(path);}
@@ -264,9 +267,11 @@ internal static partial class QuotaTray {
     Assert(menu.Items.Count==7 && !stopWatch.Enabled && armed==null,"menu defaults off");
     var stub=new System.Collections.Generic.List<Watch>{new Watch{Project="Direct",Label="直接停止"}};
     StartSchedule(stub,DateTimeOffset.UtcNow.AddHours(2),30,false,1);
-    Assert(stopWatch.Enabled&&stopWatch.Text=="停止本项目全部续作","direct stop enabled");
-    stopWatch.PerformClick();
-    Assert(schedules.Count==0&&stub[0].Cancelled,"direct stop works");
+    Assert(stopWatch.Enabled&&stopWatch.Text=="当前续作项目（1）"&&stopWatch.DropDownItems.Count==3,"single project listed in submenu");
+    Assert(stateLabel.Text=="续作中 · 1 个项目 · 1 个会话"&&stopWatch.DropDownItems[0].Text.Contains("Direct"),"submenu shows project status");
+    stopWatch.DropDownItems[0].PerformClick();
+    for(int wait=0;wait<20&&schedules.Count>0;wait++){Application.DoEvents();System.Threading.Thread.Sleep(15);}
+    Assert(schedules.Count==0&&stub[0].Cancelled,"project item stops its schedule");
   }
   var a=new Ticket{Floor=10};
   Assert(!a.Ready(t,100,100,t.AddHours(5),t.AddDays(7)),"no prior limit");
