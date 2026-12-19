@@ -166,7 +166,7 @@ internal static partial class QuotaTray {
                 g.DrawLines(p,new[]{new Point(38,43),new Point(44,43),new Point(44,37)});
                 g.DrawLines(p,new[]{new Point(52,44),new Point(52,51),new Point(56,54)});
             }
-            LabelAt(g,task==null?"5 小时额度保护":task.Loop?"连续发送「继续」":"额度恢复后继续",21,Ink,88,22,345,33,true);
+            LabelAt(g,task==null?"5 小时额度保护":task.Loop?"连续发送续作指令":"额度恢复后继续",21,Ink,88,22,345,33,true);
             LabelAt(g,task==null?"保存为下次默认值，也应用到当前监测":!task.Loop?"仅在额度耗尽并重置后恢复一次":task.Turn==null?"确认后立即检查额度并发送第一条":"等本轮结束后发送第一条",13,Sub,88,54,355,24);
             if(task!=null){
                 Pill(g,PanelColor,28,97,404,76,18);
