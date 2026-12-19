@@ -1,0 +1,10 @@
+/bin/
+/local/
+/HANDOFF.md
+*.exe
+*.pdb
+*.log
+*.zip
+quota-check.txt
+.vs/
+.vscode/
