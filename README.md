@@ -13,6 +13,8 @@ Windows 桌面版 Codex 的非官方中文托盘工具。显示 5 小时和每�
 
 ## 构建与运行
 
+开发和测试请参阅 [Agent 快速启动指南](AGENTS.md)，其中包含托盘运行时单独测试最新源码的方法。
+
 需要 64 位 Windows、.NET Framework 4.x 编译器、已登录的 Codex 桌面版和支持 `codex queue` 的本地 CLI。先退出旧托盘，在项目根目录运行 PowerShell 命令。
 
 ```powershell
