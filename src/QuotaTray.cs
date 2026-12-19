@@ -249,7 +249,7 @@ internal static partial class QuotaTray
         {
             if (!first) return;
             SetProcessDPIAware(); Application.EnableVisualStyles(); Application.ThreadException += delegate {
-                if(schedule!=null)StopSchedule("发生错误，已停止续作");
+                if(schedules.Count>0)StopSchedule("发生错误，已停止续作");
                 else EndWatch("发生错误，已停止续作");
             };
             using (var menu = new ContextMenuStrip())
@@ -296,8 +296,7 @@ internal static partial class QuotaTray
                 timer.Tick += refresh;
                 var poll=new System.Windows.Forms.Timer{Interval=5000};
                 poll.Tick+=async delegate{
-                    if(schedule==null)return;
-                    if(DateTimeOffset.UtcNow>=schedule[0].Until){StopSchedule("已到截止时间，全部停止");return;}
+                    if(schedules.Count==0)return;
                     if(scanning||querying||editing)return;
                     scanning=true;
                     try{await PollSchedule(ReadLimits,SendOnce);}

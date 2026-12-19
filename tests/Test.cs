@@ -9,13 +9,20 @@ internal static partial class QuotaTray {
   foreach(var screen in Screen.AllScreens){
    var area=screen.WorkingArea;
    using(var dialog=new ScheduleForm(new System.Collections.Generic.List<Watch>{
-        new Watch{Project=new string('W',120),Label="会话示例"}},area)){
-     dialog.Show();Application.DoEvents();
-     var projectBox=dialog.Controls.OfType<ComboBox>().Single();
-     projectBox.DroppedDown=true;Application.DoEvents();
-     Assert(area.Contains(dialog.Bounds)&&area.Contains(projectBox.RectangleToScreen(projectBox.ClientRectangle)),"picker stays on screen");
-     projectBox.DroppedDown=false;dialog.Close();
-   }
+         new Watch{Project=new string('W',120),Label="会话示例"}},area)){
+      dialog.Show();Application.DoEvents();
+      Assert(area.Contains(dialog.Bounds)&&area.Contains(dialog.project.RectangleToScreen(dialog.project.ClientRectangle)),"picker stays on screen");
+      dialog.ShowProjectMenu();Application.DoEvents();
+      var projectMenu=dialog.ProjectMenu;
+      Assert(projectMenu!=null&&projectMenu.Visible&&area.Contains(projectMenu.Bounds),"project list stays on screen");
+      if(projectMenu!=null)using(var b=new System.Drawing.Bitmap(projectMenu.Width,projectMenu.Height)){
+        projectMenu.DrawToBitmap(b,projectMenu.ClientRectangle);b.Save("project-popup.png",System.Drawing.Imaging.ImageFormat.Png);
+      }
+      if(projectMenu!=null)projectMenu.Choose(0);
+      Application.DoEvents();
+      Assert(dialog.ProjectMenu==null&&dialog.project.SelectedIndex==0,"project list closes after choosing");
+      dialog.Close();Application.DoEvents();
+    }
    foreach(bool right in new[]{true,false}){
     using(var menu=new ContextMenuStrip()){
      StyleMenu(menu);
@@ -27,9 +34,9 @@ internal static partial class QuotaTray {
      project.DropDownItems.Add("空闲   "+new string('测',30)+" · 123456789abc");
      menu.Show(new System.Drawing.Point(right?area.Right-12:area.Left+12,area.Bottom-10),
        right?ToolStripDropDownDirection.AboveLeft:ToolStripDropDownDirection.AboveRight);
-     root.ShowDropDown();project.ShowDropDown();Application.DoEvents();
-     Console.WriteLine("screen {0} menu {1} project {2} chat {3}",area,menu.Bounds,root.DropDown.Bounds,project.DropDown.Bounds);
-     Assert(project.DropDown.Visible && area.Contains(root.DropDown.Bounds) && area.Contains(project.DropDown.Bounds),"same screen");
+      root.ShowDropDown();project.ShowDropDown();Application.DoEvents();
+      Console.WriteLine("screen {0} menu {1} project {2} chat {3}",area,menu.Bounds,root.DropDown.Bounds,project.DropDown.Bounds);
+      Assert(project.DropDown.Visible && area.Contains(root.DropDown.Bounds) && area.Contains(project.DropDown.Bounds),"same screen");
      menu.Close();
     }
    }
@@ -58,7 +65,8 @@ internal static partial class QuotaTray {
     File.WriteAllText(path,head);watch=Candidate(path);File.AppendAllText(path,fail.Trim());
     try{Observe(watch);Assert(false,"truncated");}catch(InvalidDataException){Assert(true,"truncated");}
     var done=Json.Serialize(new{type="event_msg",payload=new{type="task_complete",turn_id=turn,last_agent_message="done"}})+"\n";
-    var ack=Json.Serialize(new{type="event_msg",payload=new{type="item_completed",thread_id=id,turn_id=turn,item=new{type="UserMessage",content=new[]{new{type="text",text="继续"}}}}})+"\n";
+    var ack=Json.Serialize(new{type="event_msg",payload=new{type="item_completed",thread_id=id,turn_id=turn,item=new{type="UserMessage",content=new[]{new{type="text",text=ResumePrompt}}}}})+"\n";
+    Assert(ResumePrompt.Contains("不要向我提问")&&ResumePrompt.Contains("额度")&&ResumePrompt.Contains("权限边界")&&RecoveryPrompt.Contains("避免重复操作"),"continuation prompt guidance");
     File.WriteAllText(path,head);
     var loop=Candidate(path);loop.Left=3;loop.ShortFloor=30;
     Assert(loop.Turn==turn && ObserveLoop(loop),"wait running");
@@ -127,18 +135,18 @@ internal static partial class QuotaTray {
     Assert(sent==1&&selected.Left==1,"bounded sends once before receipt");
     File.AppendAllText(path,(head+ack+done).Replace(turn,Guid.NewGuid().ToString()));
     tick();tick();
-    Assert(sent==2&&schedule!=null&&selected.Left==0,"bounded waits for final receipt");
+    Assert(sent==2&&schedules.Count==1&&selected.Left==0,"bounded waits for final receipt");
     File.AppendAllText(path,(head+ack+done).Replace(turn,Guid.NewGuid().ToString()));
     tick();
-    Assert(sent==2&&schedule==null&&stateLabel.Text=="最后一轮已完成","bounded completes exactly twice");
+    Assert(sent==2&&schedules.Count==0&&stateLabel.Text=="最后一轮已完成","bounded completes exactly twice");
     selected=Candidate(path);
     StartSchedule(new System.Collections.Generic.List<Watch>{selected},now.AddHours(2),30,false,0);
     limits[300].Remaining=30;tick();
-    Assert(schedule==null&&sent==2,"quota only stops at floor");
+    Assert(schedules.Count==0&&sent==2,"quota only stops at floor");
     selected=Candidate(path);
     StartSchedule(new System.Collections.Generic.List<Watch>{selected},now.AddHours(2),30,true,0);
     limits[300].Remaining=0;tick();
-    Assert(schedule!=null&&sent==2&&selected.WaitUntil>now,"timed pauses at exhaustion");
+    Assert(schedules.Count==1&&sent==2&&selected.WaitUntil>now,"timed pauses at exhaustion");
     selected.WaitUntil=now.AddSeconds(-1);nextCheck=DateTimeOffset.MinValue;
     limits[300].Remaining=85;tick();
     Assert(sent==3&&selected.Queued,"timed resumes after reset");
@@ -146,42 +154,95 @@ internal static partial class QuotaTray {
     tick();
     Assert(sent==4&&selected.Queued,"timed continues without count");
     selected.Until=now.AddSeconds(-1);tick();
-    Assert(schedule==null&&selected.Cancelled&&sent==4,"deadline ends all sends");
+    Assert(schedules.Count==0&&selected.Cancelled&&sent==4,"deadline ends all sends");
     File.WriteAllText(path,head+done);
     selected=Candidate(path);
     StartSchedule(new System.Collections.Generic.List<Watch>{selected},now.AddHours(2),0,true,0);
     StopSchedule("取消");tick();
-    Assert(schedule==null&&selected.Cancelled&&sent==4,"manual stop");
+    Assert(schedules.Count==0&&selected.Cancelled&&sent==4,"manual stop");
     StartSchedule(new System.Collections.Generic.List<Watch>{Candidate(path),new Watch{Project="another"}},now.AddHours(2),0,true,0);
-    Assert(schedule==null,"reject mixed projects");
+    Assert(schedules.Count==0,"reject mixed projects");
+    var id2=Guid.NewGuid().ToString();var turn2=Guid.NewGuid().ToString();
+    var path2=Path.Combine(Path.GetTempPath(),"rollout-"+id2+".jsonl");
+    try{
+      string head2=Json.Serialize(new{type="session_meta",payload=new{id=id2,source="vscode",thread_source="user"}})+"\n"+
+                   Json.Serialize(new{type="event_msg",payload=new{type="task_started",turn_id=turn2}})+"\n";
+      string done2=Json.Serialize(new{type="event_msg",payload=new{type="task_complete",turn_id=turn2,last_agent_message="done"}})+"\n";
+      File.WriteAllText(path2,head2+done2);
+      var first=Candidate(path);first.Project="D:\\One";
+      var other=Candidate(path2);other.Project="D:\\Second";
+      int multiSent=0;
+      Action tickMulti=delegate{
+        var task=PollSchedule(()=>limits,a1=>{multiSent++;return Sent;});
+        while(!task.IsCompleted){Application.DoEvents();System.Threading.Thread.Sleep(5);}
+        task.GetAwaiter().GetResult();
+      };
+      StartSchedule(new System.Collections.Generic.List<Watch>{first},DateTimeOffset.UtcNow.AddHours(2),30,false,1);
+      Assert(schedules.Count==1&&schedules[0].Project=="D:\\One","first project scheduled");
+      StartSchedule(new System.Collections.Generic.List<Watch>{other},DateTimeOffset.UtcNow.AddHours(2),30,false,1);
+      Assert(schedules.Count==2&&schedules[1].Project=="D:\\Second","second project starts while first runs");
+      Assert(choose.Enabled&&stopWatch.Enabled&&stopWatch.DropDownItems.Count==4,"multi-project menu states");
+      var duplicate=Candidate(path);duplicate.Project="D:\\One";
+      StartSchedule(new System.Collections.Generic.List<Watch>{duplicate},DateTimeOffset.UtcNow.AddHours(2),30,false,1);
+      Assert(schedules.Count==2,"reject duplicate active project");
+      tickMulti();
+      Assert(multiSent==2&&first.Queued&&other.Queued,"both projects send independently");
+      Assert(stopWatch.DropDownItems.Count==4,"multi-project stop menu");
+      var stoppedRun=schedules[0];var keptRun=schedules[1];
+      stopWatch.DropDownItems[2].PerformClick();
+      for(int wait=0;wait<20&&schedules.Count>1;wait++){Application.DoEvents();System.Threading.Thread.Sleep(15);}
+      Assert(schedules.Count==1&&schedules[0]==keptRun&&stoppedRun.Watches.All(w=>w.Cancelled)&&!other.Cancelled,"stop one project keeps the other");
+      Assert(stopWatch.DropDownItems.Count==0,"single project uses direct stop");
+      StopSchedule("stop all");
+      Assert(schedules.Count==0&&other.Cancelled,"stop all clears remaining projects");
+    }finally{File.Delete(path2);}
   }finally{File.Delete(path);}
   if(Environment.GetEnvironmentVariable("RELAY_CHECK_LOCAL")=="1")Console.WriteLine("Sessions (read only): "+Active().Count);
   using(var form=new ScheduleForm(new System.Collections.Generic.List<Watch>{
-      new Watch{Project="D:\\Demo",Label="测试对话"},new Watch{Project="D:\\Other",Label="其他会话"}},Screen.FromPoint(Cursor.Position).WorkingArea)){
+      new Watch{Project="D:\\Demo",Label="测试对话 · 123456789abc"},
+      new Watch{Project="D:\\Demo",Label="整理发布说明 · a1b2c3d4e5f6",Turn="running"},
+      new Watch{Project="D:\\Demo",Label="检查夜间构建 · 998877665544"},
+      new Watch{Project="D:\\Demo",Label="更新依赖版本 · 0f1e2d3c4b5a"},
+      new Watch{Project="D:\\Other",Label="其他会话 · 112233445566"}},Screen.FromPoint(Cursor.Position).WorkingArea)){
     Assert(!form.Timed&&form.CountLimit==1,"bounded default");
     form.Controls.OfType<RadioButton>().First(r=>r.Text.StartsWith("①")).Checked=true;
     Assert(form.Timed && form.CountLimit==0,"deadline disables count");
     form.Controls.OfType<RadioButton>().First(r=>r.Text.StartsWith("②")).Checked=true;
     form.Controls.OfType<CheckBox>().Single().Checked=false;
     Assert(!form.Timed&&form.CountLimit==0,"quota only");
-    var pick=form.Controls.OfType<ComboBox>().Single();
-    var chats=form.Controls.OfType<CheckedListBox>().Single();
-    Assert(form.Selected.Count==0 && chats.Items.Count==1,"no default selection");
+    var pick=form.Controls.OfType<ProjectPicker>().Single();
+    var chats=form.Controls.OfType<SessionList>().Single();
+    Assert(form.Selected.Count==0 && chats.Items.Count==4,"no default selection");
     chats.SetItemChecked(0,true);
     Assert(form.Selected.Count==1 && form.Selected[0].Project=="D:\\Demo","only selected project");
     pick.SelectedIndex=1;
-    Assert(form.Selected.Count==0,"switch clears selection");
+    Assert(form.Selected.Count==0 && chats.Items.Count==1,"switch clears selection");
+    pick.SelectedIndex=0;
+    var end=form.Controls.OfType<TimeField>().Single();
+    end.SetValue(DateTime.Now.AddHours(2));
+    Assert(form.Until>DateTimeOffset.Now.AddHours(1),"deadline value");
+    end.SetText("bad");
+    Assert(!end.Valid,"reject invalid deadline");
+    end.SetValue(DateTime.Now.AddHours(2));
+    Assert(end.Valid && form.Until>DateTimeOffset.Now.AddHours(1),"deadline recovers");
     if(Environment.GetEnvironmentVariable("RELAY_TEST_SCREENS")=="1"){
-      pick.SelectedIndex=0;
       form.Controls.OfType<CheckBox>().Single().Checked=true;
       form.Show();Application.DoEvents();
       chats.SetItemChecked(0,true);Application.DoEvents();
-      Assert(form.Controls.Cast<Control>().All(c=>form.ClientRectangle.Contains(c.Bounds)),"schedule controls fit");
+      Assert(form.Controls.Cast<Control>().Where(c=>c.Visible).All(c=>form.ClientRectangle.Contains(c.Bounds)),"schedule controls fit");
+      Assert(!end.Visible && form.count.Visible,"bounded controls visible");
       Assert(Screen.FromPoint(Cursor.Position).WorkingArea.Contains(form.Bounds),"schedule on invoking screen");
       Console.WriteLine("form "+form.Bounds+" client "+form.ClientRectangle);
       using(var b=new System.Drawing.Bitmap(form.Width,form.Height)){
         form.DrawToBitmap(b,form.ClientRectangle);b.Save("schedule.png",System.Drawing.Imaging.ImageFormat.Png);
       }
+      form.timed.Checked=true;Application.DoEvents();
+      Assert(end.Visible && !form.cap.Visible && !form.count.Visible,"timed controls visible");
+      using(var b=new System.Drawing.Bitmap(form.Width,form.Height)){
+        form.DrawToBitmap(b,form.ClientRectangle);b.Save("schedule-timed.png",System.Drawing.Imaging.ImageFormat.Png);
+      }
+      chats.SelectedIndex=chats.Items.Count-1;Application.DoEvents();
+      Assert(chats.TopIndex>0,"list scrolls selected session into view");
     }
   }
   var t=DateTimeOffset.UtcNow;
@@ -201,6 +262,11 @@ internal static partial class QuotaTray {
   using(var menu=new System.Windows.Forms.ContextMenuStrip()){
     StyleMenu(menu);AddResume(menu,delegate{});
     Assert(menu.Items.Count==7 && !stopWatch.Enabled && armed==null,"menu defaults off");
+    var stub=new System.Collections.Generic.List<Watch>{new Watch{Project="Direct",Label="直接停止"}};
+    StartSchedule(stub,DateTimeOffset.UtcNow.AddHours(2),30,false,1);
+    Assert(stopWatch.Enabled&&stopWatch.Text=="停止本项目全部续作","direct stop enabled");
+    stopWatch.PerformClick();
+    Assert(schedules.Count==0&&stub[0].Cancelled,"direct stop works");
   }
   var a=new Ticket{Floor=10};
   Assert(!a.Ready(t,100,100,t.AddHours(5),t.AddDays(7)),"no prior limit");
