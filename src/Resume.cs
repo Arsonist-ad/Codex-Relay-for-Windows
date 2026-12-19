@@ -125,6 +125,7 @@ internal static partial class QuotaTray {
  }
  static Watch armed;
  static readonly ToolStripMenuItem stateLabel=new ToolStripMenuItem("自动续作 · 未开启"){Enabled=false};
+ static readonly ToolStripMenuItem versionLabel=new ToolStripMenuItem("版本 v"+AppVersion){Enabled=false};
  static readonly ToolStripMenuItem quotaLine=new ToolStripMenuItem("5 小时额度：查询中…"){Enabled=false};
  static readonly ToolStripMenuItem weekLine=new ToolStripMenuItem("每周额度：查询中…"){Enabled=false};
  static readonly ToolStripMenuItem stopWatch=new ToolStripMenuItem("取消本次续作"){Enabled=false};
@@ -492,7 +493,7 @@ internal static partial class QuotaTray {
     Caption();menu.Items.Add(setting);
     setting.Click+=delegate{Configure(null);};
     menu.Items.Add(stateLabel);menu.Items.Add(choose);menu.Items.Add(recovery);menu.Items.Add(stopWatch);
-    menu.Items.Add(new ToolStripSeparator());
+    menu.Items.Add(versionLabel);menu.Items.Add(new ToolStripSeparator());
     StyleMenu(stopWatch.DropDown);
     stopWatch.DropDownOpening+=delegate{if(schedules.Count>0)BuildProjectMenu();};
     stopWatch.Click+=delegate{

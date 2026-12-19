@@ -271,7 +271,8 @@ internal static partial class QuotaTray {
   Assert(!weekly.Ready(t.AddDays(1),80,90,t.AddDays(1.1),t.AddDays(8)),"both windows protected");
   using(var menu=new System.Windows.Forms.ContextMenuStrip()){
     StyleMenu(menu);AddResume(menu,delegate{});
-    Assert(menu.Items.Count==10 && !stopWatch.Enabled && armed==null,"menu defaults off");
+    Assert(menu.Items.Count==11 && !stopWatch.Enabled && armed==null,"menu defaults off");
+    Assert(versionLabel.Text=="版本 v1.0.0","version shown in menu");
     UpdateQuotaMenu(new System.Collections.Generic.Dictionary<int,Limit>{
       {300,new Limit{Remaining=30,Resets=DateTimeOffset.Now.AddHours(2)}},
       {10080,new Limit{Remaining=70,Resets=DateTimeOffset.Now.AddDays(3)}}});

@@ -29,7 +29,7 @@ Get-Process -Name CodexQuotaTray | Select-Object Id, Path
 ```powershell
 $cc = "$env:windir\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 New-Item -ItemType Directory -Force -Path bin | Out-Null
-& $cc /nologo /codepage:65001 /r:System.Web.Extensions.dll /out:bin\Probe.exe /main:Runner src\QuotaTray.cs src\Resume.cs src\Material.cs src\MaterialControls.cs tests\Test.cs
+& $cc /nologo /codepage:65001 /r:System.Web.Extensions.dll /out:bin\Probe.exe /main:Runner src\QuotaTray.cs src\Resume.cs src\Material.cs src\MaterialControls.cs src\AssemblyInfo.cs tests\Test.cs
 if ($LASTEXITCODE) { throw 'Test compilation failed' }
 Push-Location bin
 try {
@@ -48,6 +48,7 @@ try {
 | `src/Resume.cs` | 会话筛选、回执识别、截止时间、额度保护与队列提交 |
 | `src/Material.cs` | M3 菜单、项目和会话选择、两种停止条件及设置窗口 |
 | `src/MaterialControls.cs` | 自绘 M3 控件：项目下拉、会话列表、日期、数字步进、保留额度滑杆 |
+| `src/AssemblyInfo.cs` | 程序集标题与版本信息 |
 | `tests/Test.cs` | 模拟日志、调度与双屏回归测试 |
 
 ## 真实会话与提交边界
