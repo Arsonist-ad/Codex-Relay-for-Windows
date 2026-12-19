@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.Text;
 using System.Linq;
+using System.Globalization;
 using System.Diagnostics;
 using System.Collections.Generic;
 using System.Web.Script.Serialization;
@@ -385,6 +386,16 @@ internal static partial class QuotaTray {
     run.Status=RunStatus(run,DateTimeOffset.UtcNow);
     schedules.Add(run);nextCheck=DateTimeOffset.MinValue;
     RefreshMenuState();
+ }
+ static bool TryStartScheduleForThread(List<Watch> sessions,string threadId,string untilText){
+    if(sessions==null||string.IsNullOrEmpty(threadId)||string.IsNullOrEmpty(untilText))return false;
+    Watch target=sessions.FirstOrDefault(a=>String.Equals(a.ThreadId,threadId,StringComparison.OrdinalIgnoreCase));
+    if(target==null)return false;
+    DateTimeOffset until;
+    if(!DateTimeOffset.TryParseExact(untilText,"yyyy-MM-dd HH:mm",CultureInfo.InvariantCulture,DateTimeStyles.AssumeLocal,out until))return false;
+    int before=schedules.Count;
+    StartSchedule(new List<Watch>{target},until,floor,true,0);
+    return schedules.Count==before+1;
  }
  static async Task PollSchedule(Func<Dictionary<int,Limit>> read,Func<Watch,string> send){
     if(schedules.Count==0)return;

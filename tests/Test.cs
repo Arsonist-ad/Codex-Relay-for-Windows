@@ -200,6 +200,12 @@ internal static partial class QuotaTray {
       for(int wait=0;wait<20&&schedules.Count>0;wait++){Application.DoEvents();System.Threading.Thread.Sleep(15);}
       Assert(schedules.Count==0&&other.Cancelled,"stop all clears remaining projects");
     }finally{File.Delete(path2);}
+    var launched=new System.Collections.Generic.List<Watch>{new Watch{Project="D:\\Launch",Label="Launch",ThreadId="launch-thread"}};
+    Assert(!TryStartScheduleForThread(launched,"missing","2026-12-21 08:00")&&schedules.Count==0,"launch requires existing session");
+    Assert(!TryStartScheduleForThread(launched,"launch-thread","bad-time")&&schedules.Count==0,"launch validates deadline");
+    var launchUntil=DateTimeOffset.Now.AddHours(8);
+    Assert(TryStartScheduleForThread(launched,"launch-thread",launchUntil.ToString("yyyy-MM-dd HH:mm",System.Globalization.CultureInfo.InvariantCulture))&&schedules.Count==1&&schedules[0].Watches[0]==launched[0]&&launched[0].Timed&&launched[0].Unlimited,"launch starts timed schedule");
+    StopSchedule("test cleanup");
   }finally{File.Delete(path);}
   if(Environment.GetEnvironmentVariable("RELAY_CHECK_LOCAL")=="1")Console.WriteLine("Sessions (read only): "+Active().Count);
   using(var form=new ScheduleForm(new System.Collections.Generic.List<Watch>{

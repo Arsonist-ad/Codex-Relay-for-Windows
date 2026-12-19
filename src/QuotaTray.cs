@@ -245,6 +245,8 @@ internal static partial class QuotaTray
             }
             return;
         }
+        string launchThread=null,launchUntil=null;
+        for(int i=0;i+2<args.Length;i++)if(args[i]=="--schedule"){launchThread=args[i+1];launchUntil=args[i+2];break;}
         bool first;
         using (var instance = new Mutex(true, @"Local\CodexQuotaNumberTray", out first))
         {
@@ -323,6 +325,11 @@ internal static partial class QuotaTray
                 };
                 Application.Idle += start;
                 layoutTimer.Start();
+                if(launchThread!=null){
+                    try{
+                        if(!TryStartScheduleForThread(Active(),launchThread,launchUntil))stateLabel.Text="未能启动命令行指定的续作";
+                    }catch(Exception){stateLabel.Text="命令行续作读取会话失败";}
+                }
                 Application.Run();poll.Dispose();
             }
         }
