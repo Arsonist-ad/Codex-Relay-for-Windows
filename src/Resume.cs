@@ -266,6 +266,43 @@ internal static partial class QuotaTray {
     if(schedules.Count==0)return;
     int total=0;foreach(var run in schedules)total+=run.Watches.Count;
     stateLabel.Text="续作中 · "+schedules.Count+" 个项目 · "+total+" 个会话";
+    NotifyTrayIcons();
+ }
+ static Action TrayIconsChanged;
+ static void NotifyTrayIcons(){var handler=TrayIconsChanged;if(handler!=null)try{handler();}catch(Exception){}}
+ static string TrayScheduleHint(){
+    var now=DateTimeOffset.UtcNow;
+    if(schedules.Count>0){
+        int waiting=0;
+        foreach(var run in schedules)foreach(var a in run.Watches)if(a.WaitUntil>now||a.Failed)waiting++;
+        if(waiting==0)return "续作 "+schedules.Count+" 个项目";
+        return "等额度 "+waiting+" 个会话";
+    }
+    return armed!=null?"监测中":"";
+ }
+ static string RunStatus(ScheduleRun run,DateTimeOffset now){
+    var list=run.Watches;
+    if(list.Count==0)return "";
+    var first=list[0];
+    string final=list.Count==1?FinalStatus(first,now):null;
+    if(final!=null)return final;
+    int waiting=0;DateTimeOffset? due=null;
+    foreach(var a in list){
+        if(a.WaitUntil>now||a.Failed){
+            waiting++;
+            if(a.WaitUntil>now&&(!due.HasValue||a.WaitUntil<due.Value))due=a.WaitUntil;
+        }
+    }
+    string mode=first.Timed?"截止 "+first.Until.ToLocalTime().ToString("MM/dd HH:mm"):
+        first.Unlimited?"按额度停止":list.Count==1?"还可发 "+first.Left+" 次":"按次数或额度停止";
+    string text=list.Count+" 个会话 · "+mode;
+    if(waiting>0){
+        text+=" · 等额度";
+        if(due.HasValue)text+="至 "+due.Value.ToLocalTime().ToString("MM/dd HH:mm");
+        if(waiting>1)text+="（"+waiting+" 个）";
+    }
+    if(run.StoppedCount>0)text+=" · 已停 "+run.StoppedCount;
+    return text;
  }
  static void DeferMenuAction(Action action){
     System.Windows.Forms.Timer timer=new System.Windows.Forms.Timer{Interval=1};
@@ -301,6 +338,7 @@ internal static partial class QuotaTray {
         stopWatch.Text="取消本次续作";
         stopWatch.Enabled=armed!=null;
     }
+    NotifyTrayIcons();
  }
  static void StopRun(ScheduleRun run,string message){
     if(run==null||!schedules.Remove(run))return;
@@ -324,7 +362,7 @@ internal static partial class QuotaTray {
         a.Unlimited=count==0;a.Left=Math.Max(1,count);a.Cancelled=false;
     }
     ScheduleRun run=new ScheduleRun{Project=selected[0].Project,Watches=selected};
-    run.Status=timed?"定时续作 · 截止 "+until.ToString("MM/dd HH:mm"):"准备续作 · "+selected.Count+" 个会话";
+    run.Status=RunStatus(run,DateTimeOffset.UtcNow);
     schedules.Add(run);nextCheck=DateTimeOffset.MinValue;
     RefreshMenuState();
  }
@@ -360,20 +398,15 @@ internal static partial class QuotaTray {
     foreach(var run in schedules)readyAll.AddRange(run.Ready);
     if(readyAll.Count>0&&now>=nextCheck){
         nextCheck=now.AddSeconds(30);
+        Dictionary<int,Limit> snapshot;
+        try{snapshot=await Task.Run(read);}
+        catch(Exception){stateLabel.Text="额度查询失败，稍后复查";return;}
         foreach(ScheduleRun run in schedules.ToArray()){
             if(!schedules.Contains(run))continue;
             var list=run.Watches;
             foreach(var a in run.Ready.ToArray()){
                 if(!schedules.Contains(run)||!list.Contains(a))continue;
                 if(DateTimeOffset.UtcNow>=list[0].Until){StopRun(run,"已到截止时间，全部停止");break;}
-                Dictionary<int,Limit> snapshot;
-                try{snapshot=await Task.Run(read);}
-                catch(Exception){
-                    if(schedules.Contains(run))run.Status="额度查询失败，稍后复查";
-                    if(schedules.Count==1)stateLabel.Text=run.Status;
-                    return;
-                }
-                if(!schedules.Contains(run))break;
                 if(a.Timed){
                     if(!CanRepeat(a,snapshot,DateTimeOffset.UtcNow))continue;
                 }else{
@@ -392,13 +425,7 @@ internal static partial class QuotaTray {
     foreach(ScheduleRun run in schedules.ToArray()){
         if(run.Watches.Count==0){StopRun(run,"提交未确认，全部停止");continue;}
         if(DateTimeOffset.UtcNow>=run.Watches[0].Until){StopRun(run,"已到截止时间，全部停止");continue;}
-        var list=run.Watches;var first=list[0];
-        int waiting=list.Count(a=>a.WaitUntil>DateTimeOffset.UtcNow||a.Failed);
-        string mode=first.Timed?first.Until.ToLocalTime().ToString("MM/dd HH:mm")+" 截止":
-            first.Unlimited?"按额度停止":list.Count==1?"还可发 "+first.Left+" 次":"按次数或额度停止";
-        run.Status=(list.Count==1?FinalStatus(first,DateTimeOffset.UtcNow):null)??
-            (list.Count+" 个会话 · "+mode+(waiting>0?" · 等额度 "+waiting:"")+
-            (run.StoppedCount>0?" · 已停 "+run.StoppedCount:""));
+        run.Status=RunStatus(run,DateTimeOffset.UtcNow);
     }
     UpdateScheduleStatus();
  }

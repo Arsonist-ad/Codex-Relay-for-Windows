@@ -208,7 +208,8 @@ internal static partial class QuotaTray
             string value = limits.TryGetValue(minutes, out limit) && limit.Resets > DateTimeOffset.UtcNow
                 ? limit.Remaining.ToString("D2", CultureInfo.InvariantCulture)
                 : "--";
-            tray.Text = "Codex " + Details(limits, minutes, shortWindow ? "5 小时" : "每周") + "\n" + status;
+            string hint = TrayScheduleHint();
+            tray.Text = "Codex " + Details(limits, minutes, shortWindow ? "5 小时" : "每周") + "\n" + status + (hint.Length > 0 ? " · " + hint : "");
             if (value == lastValue && minutes == lastWindow) return;
             var previous = tray.Icon;
             tray.Icon = MakeIcon(value, shortWindow ? Color.FromArgb(163, 220, 255) : Color.FromArgb(232, 205, 255));
@@ -293,6 +294,7 @@ internal static partial class QuotaTray
                 StyleMenu(menu);menu.Items.Add("刷新额度", null, refresh);
                 AddResume(menu,refresh);
                 menu.Items.Add("退出", null, delegate { Application.ExitThread(); });
+                TrayIconsChanged = delegate { updateIcons(); };
                 timer.Tick += refresh;
                 var poll=new System.Windows.Forms.Timer{Interval=5000};
                 poll.Tick+=async delegate{

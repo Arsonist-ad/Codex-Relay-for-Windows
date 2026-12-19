@@ -147,6 +147,7 @@ internal static partial class QuotaTray {
     StartSchedule(new System.Collections.Generic.List<Watch>{selected},now.AddHours(2),30,true,0);
     limits[300].Remaining=0;tick();
     Assert(schedules.Count==1&&sent==2&&selected.WaitUntil>now,"timed pauses at exhaustion");
+    Assert(schedules[0].Status.Contains("等额度至")&&TrayScheduleHint().Contains("等额度 1 个会话"),"waiting shows reset time and tray hint");
     selected.WaitUntil=now.AddSeconds(-1);nextCheck=DateTimeOffset.MinValue;
     limits[300].Remaining=85;tick();
     Assert(sent==3&&selected.Queued,"timed resumes after reset");
@@ -171,9 +172,9 @@ internal static partial class QuotaTray {
       File.WriteAllText(path2,head2+done2);
       var first=Candidate(path);first.Project="D:\\One";
       var other=Candidate(path2);other.Project="D:\\Second";
-      int multiSent=0;
+      int multiSent=0,multiReads=0;
       Action tickMulti=delegate{
-        var task=PollSchedule(()=>limits,a1=>{multiSent++;return Sent;});
+        var task=PollSchedule(()=>{multiReads++;return limits;},a1=>{multiSent++;return Sent;});
         while(!task.IsCompleted){Application.DoEvents();System.Threading.Thread.Sleep(5);}
         task.GetAwaiter().GetResult();
       };
@@ -187,7 +188,7 @@ internal static partial class QuotaTray {
       StartSchedule(new System.Collections.Generic.List<Watch>{duplicate},DateTimeOffset.UtcNow.AddHours(2),30,false,1);
       Assert(schedules.Count==2,"reject duplicate active project");
       tickMulti();
-      Assert(multiSent==2&&first.Queued&&other.Queued,"both projects send independently");
+      Assert(multiSent==2&&multiReads==1&&first.Queued&&other.Queued,"both projects send independently with one shared quota read");
       Assert(stopWatch.DropDownItems.Count==4,"multi-project stop menu");
       var stoppedRun=schedules[0];var keptRun=schedules[1];
       Assert(stopWatch.DropDownItems[0].Text.Contains("One")&&stopWatch.DropDownItems[1].Text.Contains("Second"),"project menu lists both projects");
