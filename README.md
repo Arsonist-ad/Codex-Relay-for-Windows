@@ -2,7 +2,7 @@
 
 Windows 桌面版 Codex 的非官方中文托盘工具。显示 5 小时和每周剩余额度，可在一个项目内按时间、额度或次数自动发送续作指令。
 
-当前正式版：**v1.0.0** · [下载最新 Release](https://github.com/Arsonist-ad/Codex-Relay-for-Windows/releases/latest)
+当前正式版：**v1.0.1** · [下载最新 Release](https://github.com/Arsonist-ad/Codex-Relay-for-Windows/releases/latest)
 
 ## 特色
 

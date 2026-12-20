@@ -16,7 +16,7 @@ using System.Windows.Forms;
 
 internal static partial class QuotaTray
 {
-    private const string AppVersion = "1.0.0";
+    private const string AppVersion = "1.0.1";
     private static readonly JavaScriptSerializer Json = new JavaScriptSerializer();
 
     private sealed class Limit
