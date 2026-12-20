@@ -51,13 +51,23 @@ internal static partial class QuotaTray {
         protected override void OnRenderMenuItemBackground(ToolStripItemRenderEventArgs e){
             if(e.Item.Selected&&e.Item.Enabled){
                 e.Graphics.SmoothingMode=SmoothingMode.AntiAlias;
-                Pill(e.Graphics,Color.FromArgb(72,61,96),4,1,e.Item.Width-8,e.Item.Height-2,12);
+                var item=e.Item;
+                int edge=Math.Max(5,item.Height/6);
+                int width=Math.Min(item.Width,e.ToolStrip.ClientSize.Width-item.Bounds.Left);
+                if(width>2*edge)Pill(e.Graphics,HoverColor,edge,2,width-2*edge,item.Height-4,Math.Min(12,(item.Height-4)/2f));
             }
         }
         protected override void OnRenderImageMargin(ToolStripRenderEventArgs e){}
         protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e){
-            e.TextColor=e.Item==setting?Lilac:e.Item.Enabled?Ink:Sub;
-            TextRenderer.DrawText(e.Graphics,e.Text,e.TextFont,e.TextRectangle,e.TextColor,e.TextFormat);
+            var item=e.Item;
+            bool info=item==quotaLine||item==weekLine||item==stateLabel;
+            Color color=item.Enabled?(item==setting?Lilac:Ink):info?Sub:Muted;
+            int left=Math.Max(14,item.Height*2/5);
+            int right=item is ToolStripDropDownItem&&((ToolStripDropDownItem)item).HasDropDownItems?item.Height:left;
+            int width=Math.Min(item.Width,e.ToolStrip.ClientSize.Width-item.Bounds.Left);
+            var text=new Rectangle(left,0,Math.Max(0,width-left-right),item.Height);
+            TextRenderer.DrawText(e.Graphics,e.Text,e.TextFont,text,color,TextFormatFlags.SingleLine|
+                TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis|TextFormatFlags.NoPadding);
         }
         protected override void OnRenderArrow(ToolStripArrowRenderEventArgs e){e.ArrowColor=Lilac;base.OnRenderArrow(e);}
         protected override void OnRenderSeparator(ToolStripSeparatorRenderEventArgs e){
@@ -67,7 +77,7 @@ internal static partial class QuotaTray {
     }
     static void StyleMenu(ToolStrip menu){
         menu.Renderer=new MenuSkin();menu.BackColor=Surface;menu.ForeColor=Ink;
-        menu.Font=new Font("Microsoft YaHei UI",10);menu.Padding=new Padding(5,7,5,7);
+        menu.Font=new Font("Microsoft YaHei UI",10);menu.Padding=new Padding(0,8,0,8);
         var drop=menu as ToolStripDropDownMenu;
         if(drop!=null){
             drop.ShowImageMargin=false;
@@ -89,7 +99,7 @@ internal static partial class QuotaTray {
             };
         }
         menu.ItemAdded+=delegate(object sender,ToolStripItemEventArgs e){
-            if(e.Item is ToolStripMenuItem)e.Item.Padding=new Padding(10,8,12,8);
+            if(e.Item is ToolStripMenuItem)e.Item.Padding=new Padding(14,8,14,8);
         };
         menu.SizeChanged+=delegate{
             if(menu.Width<40||menu.Height<40)return;
@@ -216,7 +226,7 @@ internal static partial class QuotaTray {
         public readonly ProjectPicker project;
         public readonly SessionList chats;
         public readonly TimeField end;
-        public readonly ChoiceChip timed,limited;
+        public readonly ChoiceChip timed,limited,recover;
         public readonly CheckChip cap;
         public readonly Stepper count;
         public readonly ValueSlider reserve;
@@ -229,7 +239,8 @@ internal static partial class QuotaTray {
         readonly int listTop=190,stopTop,tilesTop,optTop,reserveTop,footerTop;
         Point drag; bool dragging;
         public bool Timed{get{return timed.Checked;}}
-        public int CountLimit{get{return Timed||!cap.Checked?0:count.Value;}}
+        public bool Recovering{get{return recover.Checked;}}
+        public int CountLimit{get{return Timed||Recovering||!cap.Checked?0:count.Value;}}
         public List<Watch> Selected{get{return chats.CheckedIndices.Cast<int>().Select(i=>rows[i]).ToList();}}
         public DateTimeOffset Until{get{return new DateTimeOffset(end.Value);}}
         public int Reserve{get{return reserve.Value;}}
@@ -248,7 +259,9 @@ internal static partial class QuotaTray {
             stopTop=listTop+listH+18;tilesTop=stopTop+26;optTop=stopTop+80;reserveTop=optTop+86;footerTop=height-68;
             project=new ProjectPicker(s);chats=new SessionList(s);chats.Rows=rows;
             end=new TimeField(DateTime.Today.AddHours(7).AddDays(DateTime.Now.Hour<7?0:1),s);
-            timed=new ChoiceChip("① 持续到指定时间",s);limited=new ChoiceChip("② 达到额度或次数就停",s){Checked=true};
+            timed=new ChoiceChip("① 定时结束",s);
+            limited=new ChoiceChip("② 限额度或次数",s){Checked=true};
+            recover=new ChoiceChip("③ 重置后恢复一次",s){Enabled=schedules.Count==0};
             cap=new CheckChip("每会话上限（次）",s){Checked=true};
             count=new Stepper(1,99,1,s);
             reserve=new ValueSlider(0,100,floor,s){AccessibleName="本次保留 5 小时额度"};
@@ -261,7 +274,7 @@ internal static partial class QuotaTray {
             put(project,28,92,544,54);
             put(chats,28,listTop,544,listH);
             put(emptyLabel,28,listTop,544,listH);
-            put(timed,28,tilesTop,266,46);put(limited,306,tilesTop,266,46);
+            put(timed,28,tilesTop,162,46);put(limited,200,tilesTop,176,46);put(recover,386,tilesTop,186,46);
             put(end,28,optTop,544,52);
             put(cap,32,optTop+6,250,40);
             put(count,432,optTop+4,140,44);
@@ -273,17 +286,18 @@ internal static partial class QuotaTray {
             put(reserve,28,reserveTop+30,544,42);
             put(cancel,336,footerTop,96,44);put(start,444,footerTop,128,44);
             chats.ItemHeight=Math.Max(1,px(52));
-            project.TabIndex=0;chats.TabIndex=1;timed.TabIndex=2;limited.TabIndex=3;end.TabIndex=4;cap.TabIndex=5;count.TabIndex=6;
-            oneHour.TabIndex=7;morning.TabIndex=8;threeDays.TabIndex=9;reserve.TabIndex=10;cancel.TabIndex=11;start.TabIndex=12;close.TabStop=false;emptyLabel.TabStop=false;
+            project.TabIndex=0;chats.TabIndex=1;timed.TabIndex=2;limited.TabIndex=3;recover.TabIndex=4;end.TabIndex=5;cap.TabIndex=6;count.TabIndex=7;
+            oneHour.TabIndex=8;morning.TabIndex=9;threeDays.TabIndex=10;reserve.TabIndex=11;cancel.TabIndex=12;start.TabIndex=13;close.TabStop=false;emptyLabel.TabStop=false;
             CancelButton=cancel;ActiveControl=project;
             timed.CheckedChanged+=delegate{UpdateMode();};
             limited.CheckedChanged+=delegate{UpdateMode();};
+            recover.CheckedChanged+=delegate{UpdateMode();};
             cap.CheckedChanged+=delegate{UpdateMode();};
             project.SelectedIndexChanged+=delegate{LoadSessions();};
             chats.CheckedChanged+=delegate{
                 int selectedCount=chats.CheckedCount;
                 start.Enabled=selectedCount>0;
-                hintError=false;SetHint(selectedCount==0?"请勾选要续作的会话":"已选 "+selectedCount+" 个会话");
+                SetHint(DefaultHint());
             };
             reserve.ValueChanged+=delegate{Invalidate();};
             end.ValueChanged+=delegate{if(hintError)SetHint(DefaultHint());};
@@ -294,6 +308,7 @@ internal static partial class QuotaTray {
             close.Click+=delegate{DialogResult=DialogResult.Cancel;};
             start.Click+=delegate{
                 if(Selected.Count==0)return;
+                if(Recovering&&(!recover.Enabled||Selected.Count!=1||Selected[0].Turn==null))return;
                 if(Timed){
                     if(!end.Valid){SetHint("时间格式应为 yyyy-MM-dd HH:mm",true);end.FocusInput();return;}
                     if(Until<=DateTimeOffset.Now){SetHint("请选择未来的截止时间",true);return;}
@@ -308,8 +323,9 @@ internal static partial class QuotaTray {
         protected override void OnShown(EventArgs e){base.OnShown(e);project.Focus();}
         string DefaultHint(){
             if(project.SelectedItem==null)return "没有可用的本地会话";
-            if(rows.Count==0)return "这个项目没有可用会话";
+            if(rows.Count==0)return Recovering?"请选择有运行中会话的项目":"这个项目没有可用会话";
             int n=chats.CheckedCount;
+            if(Recovering&&n==0)return "请选择一个运行中的会话";
             return n==0?"请勾选要续作的会话":"已选 "+n+" 个会话";
         }
         void SetHint(string text,bool error){
@@ -322,18 +338,27 @@ internal static partial class QuotaTray {
             string selected=project.SelectedItem;
             List<string> labels=new List<string>();
             if(selected!=null)foreach(var a in all.Where(x=>String.Equals(x.Project,selected,StringComparison.OrdinalIgnoreCase))){
+                if(Recovering&&a.Turn==null)continue;
                 rows.Add(a);labels.Add((a.Turn==null?"空闲   ":"运行   ")+a.Label.Replace("&&","&"));
             }
             chats.SetItems(labels);
             chats.RefreshScroll();
-            emptyLabel.Text=selected==null?"没有可用的本地会话":"这个项目没有可用会话";
+            emptyLabel.Text=selected==null?"没有可用的本地会话":Recovering?"这个项目没有正在运行的会话":"这个项目没有可用会话";
             emptyLabel.Visible=rows.Count==0;if(emptyLabel.Visible)emptyLabel.BringToFront();
             start.Enabled=false;hintError=false;SetHint(DefaultHint());Invalidate();
         }
         void UpdateMode(){
             bool isTimed=timed.Checked;
             end.Visible=isTimed;oneHour.Visible=isTimed;morning.Visible=isTimed;threeDays.Visible=isTimed;
-            cap.Visible=!isTimed;count.Visible=!isTimed&&cap.Checked;
+            cap.Visible=limited.Checked;count.Visible=limited.Checked&&cap.Checked;
+            start.Text=Recovering?"开始监测":"开始续作";
+            if(chats.SingleCheck!=Recovering){
+                var previous=Selected;
+                chats.SingleCheck=Recovering;
+                LoadSessions();
+                if(Recovering&&previous.Count==1&&previous[0].Turn!=null)
+                    chats.SetItemChecked(rows.IndexOf(previous[0]),true);
+            }
             hintError=false;SetHint(DefaultHint());Invalidate();
         }
         public void ShowProjectMenu(){
@@ -380,21 +405,32 @@ internal static partial class QuotaTray {
                 g.DrawLines(p,new[]{new Point(52,42),new Point(52,49),new Point(56,52)});
             }
             LabelAt(g,"按项目选择对话",21,Ink,88,20,430,33,true);
-            LabelAt(g,"选一个项目，再勾选要续作的会话",13,Sub,88,51,430,24);
+            LabelAt(g,Recovering?"先选项目，再选择要监测的会话":"选一个项目，再勾选要续作的会话",13,Sub,88,51,430,24);
             LabelAt(g,"会话",15.5f,Ink,28,listTop-29,120,24,true);
-            LabelAt(g,"空闲时直接发送 · 运行中等本轮结束",12,Sub,250,listTop-29,322,24,false,true);
-            LabelAt(g,"停止条件",15.5f,Ink,28,stopTop,160,24,true);
+            LabelAt(g,Recovering?"仅可选一个运行中的会话":"空闲时直接发送 · 运行中等本轮结束",12,Sub,250,listTop-29,322,24,false,true);
+            LabelAt(g,"续作模式",15.5f,Ink,28,stopTop,160,24,true);
+            if(!recover.Enabled)LabelAt(g,"停止其他续作后可使用模式③",12,Sub,200,stopTop,372,24,false,true);
             if(Timed)LabelAt(g,"到点停止发起，不中断当前轮。",12.5f,Sub,28,optTop+56,300,20);
+            else if(Recovering){
+                Pill(g,PanelColor,28,optTop,544,72,16);
+                LabelAt(g,"仅在任务因额度耗尽而中断时生效",15,Ink,44,optTop+9,510,25,true);
+                LabelAt(g,"确认额度重置后发送一次续作指令。正常结束或手动取消时不发送。",13,Sub,44,optTop+36,510,25);
+            }
             else LabelAt(g,"取消勾选则不限次数，只按额度停止。",12.5f,Sub,28,optTop+56,544,20);
             LabelAt(g,"本次保留 5 小时额度",15.5f,Ink,28,reserveTop,300,28,true);
             LabelAt(g,reserve.Value+"%",24,Lilac,352,reserveTop-4,220,38,true,true);
-            LabelAt(g,"剩余 ≤ "+reserve.Value+"% 停止发起下一轮，已开始的不受影响。",12.5f,Sub,28,reserveTop+74,544,20);
+            LabelAt(g,Recovering?"恢复时剩余额度须高于 "+reserve.Value+"%。":"剩余 ≤ "+reserve.Value+"% 停止发起下一轮，已开始的不受影响。",12.5f,Sub,28,reserveTop+74,544,20);
             LabelAt(g,hintText,12.5f,hintError?ErrorColor:chats.CheckedCount>0?Lilac:Sub,28,footerTop,296,44);
         }
     }
     static void ShowSchedule(List<Watch> all,Rectangle area){
         using(var dialog=new ScheduleForm(all,area)){
-            if(dialog.ShowDialog()==DialogResult.OK)StartSchedule(dialog.Selected,dialog.Timed?dialog.Until:DateTimeOffset.Now.AddDays(8),dialog.Reserve,dialog.Timed,dialog.CountLimit);
+            if(dialog.ShowDialog()!=DialogResult.OK)return;
+            if(dialog.Recovering){
+                if(!ArmRecovery(dialog.Selected.Single(),dialog.Reserve))stateLabel.Text="会话状态已变，未开启监测";
+                return;
+            }
+            StartSchedule(dialog.Selected,dialog.Timed?dialog.Until:DateTimeOffset.Now.AddDays(8),dialog.Reserve,dialog.Timed,dialog.CountLimit);
         }
     }
     static void Caption(){setting.Text="5 小时额度保护    "+floor+"%";}

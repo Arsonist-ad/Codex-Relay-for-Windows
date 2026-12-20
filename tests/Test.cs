@@ -208,12 +208,24 @@ internal static partial class QuotaTray {
     StopSchedule("test cleanup");
   }finally{File.Delete(path);}
   if(Environment.GetEnvironmentVariable("RELAY_CHECK_LOCAL")=="1")Console.WriteLine("Sessions (read only): "+Active().Count);
+  using(var single=new ScheduleForm(new System.Collections.Generic.List<Watch>{
+      new Watch{Project="Sample",Label="任务 A",Turn="one"},
+      new Watch{Project="Sample",Label="任务 B",Turn="two"}},Screen.PrimaryScreen.WorkingArea)){
+    single.chats.SetItemChecked(0,true);
+    single.recover.Checked=true;
+    Assert(single.Selected.Single().Turn=="one","preserve one eligible selection");
+    single.chats.SetItemChecked(1,true);
+    Assert(single.Selected.Single().Turn=="two","only one recovery target");
+    single.timed.Checked=true;
+    Assert(single.Selected.Count==0,"avoid carrying a recovery into a loop");
+  }
   using(var form=new ScheduleForm(new System.Collections.Generic.List<Watch>{
       new Watch{Project="D:\\Demo",Label="测试对话 · 123456789abc"},
       new Watch{Project="D:\\Demo",Label="整理发布说明 · a1b2c3d4e5f6",Turn="running"},
       new Watch{Project="D:\\Demo",Label="检查夜间构建 · 998877665544"},
       new Watch{Project="D:\\Demo",Label="更新依赖版本 · 0f1e2d3c4b5a"},
       new Watch{Project="D:\\Other",Label="其他会话 · 112233445566"}},Screen.FromPoint(Cursor.Position).WorkingArea)){
+    Assert(form.Controls.OfType<ChoiceChip>().Count()==3,"three modes in picker");
     Assert(!form.Timed&&form.CountLimit==1,"bounded default");
     form.Controls.OfType<RadioButton>().First(r=>r.Text.StartsWith("①")).Checked=true;
     Assert(form.Timed && form.CountLimit==0,"deadline disables count");
@@ -228,6 +240,16 @@ internal static partial class QuotaTray {
     pick.SelectedIndex=1;
     Assert(form.Selected.Count==0 && chats.Items.Count==1,"switch clears selection");
     pick.SelectedIndex=0;
+    chats.SetItemChecked(0,true);
+    form.recover.Checked=true;
+    Assert(form.Recovering&&chats.Items.Count==1&&form.Selected.Count==0&&!form.start.Enabled,"recovery filters idle and clears previous checks");
+    chats.SetItemChecked(0,true);
+    Assert(form.Selected.Single().Turn=="running"&&form.start.Enabled&&form.CountLimit==0,"recovery accepts active turn only");
+    pick.SelectedIndex=1;
+    Assert(chats.Items.Count==0&&!form.start.Enabled,"no recovery on idle project");
+    form.limited.Checked=true;
+    pick.SelectedIndex=0;
+    Assert(chats.Items.Count==4&&form.Selected.Count==0&&!chats.SingleCheck,"return to normal selection");
     var end=form.Controls.OfType<TimeField>().Single();
     end.SetValue(DateTime.Now.AddHours(2));
     Assert(form.Until>DateTimeOffset.Now.AddHours(1),"deadline value");
@@ -253,6 +275,11 @@ internal static partial class QuotaTray {
       }
       chats.SelectedIndex=chats.Items.Count-1;Application.DoEvents();
       Assert(chats.TopIndex>0,"list scrolls selected session into view");
+      form.recover.Checked=true;chats.SetItemChecked(0,true);Application.DoEvents();
+      Assert(form.recover.Visible&&!end.Visible&&!form.cap.Visible&&!form.count.Visible&&form.start.Text=="开始监测","recovery mode layout");
+      using(var b=new System.Drawing.Bitmap(form.Width,form.Height)){
+        form.DrawToBitmap(b,form.ClientRectangle);b.Save("schedule-recovery.png",System.Drawing.Imaging.ImageFormat.Png);
+      }
     }
   }
   var t=DateTimeOffset.UtcNow;
@@ -271,16 +298,44 @@ internal static partial class QuotaTray {
   Assert(!weekly.Ready(t.AddDays(1),80,90,t.AddDays(1.1),t.AddDays(8)),"both windows protected");
   using(var menu=new System.Windows.Forms.ContextMenuStrip()){
     StyleMenu(menu);AddResume(menu,delegate{});
-    Assert(menu.Items.Count==11 && !stopWatch.Enabled && armed==null,"menu defaults off");
+    Assert(!stopWatch.Available && !stopWatch.Enabled && armed==null,"menu defaults off");
     Assert(versionLabel.Text=="版本 v1.0.0","version shown in menu");
     UpdateQuotaMenu(new System.Collections.Generic.Dictionary<int,Limit>{
       {300,new Limit{Remaining=30,Resets=DateTimeOffset.Now.AddHours(2)}},
       {10080,new Limit{Remaining=70,Resets=DateTimeOffset.Now.AddDays(3)}}});
     Assert(quotaLine.Text.StartsWith("5 小时 ")&&quotaLine.Text.Contains("重置")&&weekLine.Text.StartsWith("每周 ")&&weekLine.Text.Contains("重置"),"quota reset times appear in menu");
+    Assert(!menu.Items.Cast<ToolStripItem>().Any(item=>item.Text=="仅耗尽后恢复一次"),"no separate recovery menu");
+    if(Environment.GetEnvironmentVariable("RELAY_TEST_SCREENS")=="1"){
+      stateLabel.Text="自动续作 · 未开启";
+      menu.Items.Insert(0,new ToolStripMenuItem("刷新额度"));
+      menu.Items.Add("退出");
+      menu.Show(new System.Drawing.Point(100,120));choose.Select();Application.DoEvents();
+      using(var b=new System.Drawing.Bitmap(menu.Width,menu.Height)){
+        menu.DrawToBitmap(b,menu.ClientRectangle);b.Save("menu-check.png",System.Drawing.Imaging.ImageFormat.Png);
+      }
+      menu.Close();
+    }
+    var recovering=new Watch{Turn="running",Label="示例"};
+    Assert(!ArmRecovery(new Watch(),20),"reject idle recovery");
+    Assert(ArmRecovery(recovering,20)&&recovering.ShortFloor==20&&!choose.Enabled&&stopWatch.Available,"arm recovery with local floor");
+    Assert(!ArmRecovery(new Watch{Turn="other"},30),"exclusive recovery");
+    stopWatch.PerformClick();
+    Assert(armed==null&&!stopWatch.Available&&choose.Enabled,"cancel recovery hides stop");
     var stub=new System.Collections.Generic.List<Watch>{new Watch{Project="Direct",Label="直接停止"}};
     StartSchedule(stub,DateTimeOffset.UtcNow.AddHours(2),30,false,1);
+    Assert(!ArmRecovery(new Watch{Turn="other"},30)&&stopWatch.Available,"running schedules exclude recovery");
     Assert(stopWatch.Enabled&&stopWatch.Text=="当前续作项目（1）"&&stopWatch.DropDownItems.Count==3,"single project listed in submenu");
     Assert(stateLabel.Text=="续作中 · 1 个项目 · 1 个会话"&&stopWatch.DropDownItems[0].Text.Contains("Direct"),"submenu shows project status");
+    if(Environment.GetEnvironmentVariable("RELAY_TEST_SCREENS")=="1"){
+      menu.Show(new System.Drawing.Point(100,120));stopWatch.Select();stopWatch.ShowDropDown();Application.DoEvents();
+      foreach(ToolStrip strip in new ToolStrip[]{menu,stopWatch.DropDown}){
+        using(var b=new System.Drawing.Bitmap(strip.Width,strip.Height)){
+          strip.DrawToBitmap(b,strip.ClientRectangle);
+          b.Save(strip==menu?"active-menu.png":"active-submenu.png",System.Drawing.Imaging.ImageFormat.Png);
+        }
+      }
+      menu.Close();
+    }
     stopWatch.DropDownItems[0].PerformClick();
     for(int wait=0;wait<20&&schedules.Count>0;wait++){Application.DoEvents();System.Threading.Thread.Sleep(15);}
     Assert(schedules.Count==0&&stub[0].Cancelled,"project item stops its schedule");

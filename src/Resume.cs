@@ -348,7 +348,7 @@ internal static partial class QuotaTray {
  static void RefreshMenuState(){
     bool running=schedules.Count>0;
     choose.Enabled=armed==null&&!recoveryBusy;
-    recovery.Enabled=!running&&armed==null&&!recoveryBusy;
+    stopWatch.Available=running||armed!=null;
     setting.Enabled=!running;
     if(running){
         stopWatch.Enabled=true;
@@ -357,7 +357,7 @@ internal static partial class QuotaTray {
         UpdateScheduleStatus();
     }else{
         ClearMenuItems(stopWatch.DropDownItems);
-        stopWatch.Text="取消本次续作";
+        stopWatch.Text="取消重置后恢复";
         stopWatch.Enabled=armed!=null;
     }
     NotifyTrayIcons();
@@ -462,29 +462,14 @@ internal static partial class QuotaTray {
     UpdateScheduleStatus();
  }
  static readonly ToolStripMenuItem choose=new ToolStripMenuItem("按项目选择对话");
- static readonly ToolStripMenuItem recovery=new ToolStripMenuItem("仅耗尽后恢复一次");
- static void FillRecovery(ToolStripMenuItem root,EventHandler refresh){
-    StyleMenu(root.DropDown);
-    root.DropDownItems.Add("读取中…");
-    root.DropDownOpening+=delegate{
-        while(root.DropDownItems.Count>0){var old=root.DropDownItems[0];root.DropDownItems.RemoveAt(0);old.Dispose();}
-        try{
-            foreach(var group in Active().Where(x=>x.Turn!=null).GroupBy(x=>x.Project,StringComparer.OrdinalIgnoreCase)){
-                var path=group.Key.Length>32?"…"+group.Key.Substring(group.Key.Length-31):group.Key;
-                var project=new ToolStripMenuItem(path.Replace("&","&&")+"   ("+group.Count()+")"){ToolTipText=group.Key};
-                StyleMenu(project.DropDown);
-                root.DropDownItems.Add(project);
-                foreach(var item in group){
-                    var a=item;
-                    project.DropDownItems.Add((a.Turn==null?"空闲   ":"运行   ")+a.Label,null,delegate{
-                        if(!Configure(a))return;
-                        armed=a;stateLabel.Text="监测中 · "+a.Label;RefreshMenuState();refresh(null,EventArgs.Empty);
-                    });
-                }
-            }
-            if(root.DropDownItems.Count==0)root.DropDownItems.Add("没有符合条件的本地会话").Enabled=false;
-        }catch(Exception){root.DropDownItems.Add("暂时无法读取会话").Enabled=false;}
-    };
+ static bool ArmRecovery(Watch target,int reserve){
+    if(target==null||target.Turn==null||target.Loop||target.Failed||target.Cancelled||
+       armed!=null||recoveryBusy||schedules.Count>0)return false;
+    target.ShortFloor=reserve;
+    armed=target;
+    stateLabel.Text="等待额度耗尽 · "+target.Label;
+    RefreshMenuState();
+    return true;
  }
  static void AddResume(ContextMenuStrip menu,EventHandler refresh){
     menu.Items.Add(new ToolStripSeparator());
@@ -492,7 +477,9 @@ internal static partial class QuotaTray {
     menu.Items.Add(new ToolStripSeparator());
     Caption();menu.Items.Add(setting);
     setting.Click+=delegate{Configure(null);};
-    menu.Items.Add(stateLabel);menu.Items.Add(choose);menu.Items.Add(recovery);menu.Items.Add(stopWatch);
+    menu.Items.Add(stateLabel);
+    menu.Items.Add(new ToolStripSeparator());
+    menu.Items.Add(choose);menu.Items.Add(stopWatch);
     menu.Items.Add(versionLabel);menu.Items.Add(new ToolStripSeparator());
     StyleMenu(stopWatch.DropDown);
     stopWatch.DropDownOpening+=delegate{if(schedules.Count>0)BuildProjectMenu();};
@@ -511,8 +498,8 @@ internal static partial class QuotaTray {
         }
         catch(Exception){stateLabel.Text="无法打开续作窗口，请检查会话";}
         finally{editing=false;}
+        if(armed!=null)refresh(null,EventArgs.Empty);
     };
-    FillRecovery(recovery,refresh);
     RefreshMenuState();
  }
 }

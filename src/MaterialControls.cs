@@ -343,6 +343,7 @@ internal static partial class QuotaTray {
             scroll=new ListScroll(this,scale);Controls.Add(scroll);
         }
         public List<Watch> Rows{get{return rows;}set{rows=value;}}
+        public bool SingleCheck{get;set;}
         public int CheckedCount{get{return checks.Count;}}
         public List<int> CheckedIndices{
             get{List<int> list=new List<int>();for(int i=0;i<Items.Count;i++)if(checks.Contains(i))list.Add(i);return list;}
@@ -350,6 +351,7 @@ internal static partial class QuotaTray {
         public bool IsRowChecked(int index){return checks.Contains(index);}
         public void SetItemChecked(int index,bool value){
             if(index<0||index>=Items.Count)return;
+            if(value&&SingleCheck&&!checks.Contains(index))checks.Clear();
             bool changed=value?checks.Add(index):checks.Remove(index);
             if(!changed)return;Invalidate();
             var handler=CheckedChanged;if(handler!=null)handler(this,EventArgs.Empty);

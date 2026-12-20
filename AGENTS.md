@@ -46,7 +46,7 @@ try {
 | --- | --- |
 | `src/QuotaTray.cs` | 进程互斥、托盘图标、额度查询和定时轮询 |
 | `src/Resume.cs` | 会话筛选、回执识别、截止时间、额度保护与队列提交 |
-| `src/Material.cs` | M3 菜单、项目和会话选择、两种停止条件及设置窗口 |
+| `src/Material.cs` | M3 菜单、项目和会话选择、三种续作模式及设置窗口 |
 | `src/MaterialControls.cs` | 自绘 M3 控件：项目下拉、会话列表、日期、数字步进、保留额度滑杆 |
 | `src/AssemblyInfo.cs` | 程序集标题与版本信息 |
 | `tests/Test.cs` | 模拟日志、调度与双屏回归测试 |
