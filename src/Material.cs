@@ -31,6 +31,7 @@ internal static partial class QuotaTray {
         path.AddArc(r.X,r.Y,d,d,180,90);path.AddArc(r.Right-d,r.Y,d,d,270,90);
         path.AddArc(r.Right-d,r.Bottom-d,d,d,0,90);path.AddArc(r.X,r.Bottom-d,d,d,90,90);path.CloseFigure();return path;
     }
+    static Color ReserveColor(int value){return value<=5?Color.FromArgb(255,184,125):Lilac;}
     static void Pill(Graphics g,Color color,float x,float y,float w,float h,float r){
         using(var path=Round(new RectangleF(x,y,w,h),r))
         using(var brush=new SolidBrush(color))g.FillPath(brush,path);
@@ -66,6 +67,25 @@ internal static partial class QuotaTray {
             int right=item is ToolStripDropDownItem&&((ToolStripDropDownItem)item).HasDropDownItems?item.Height:left;
             int width=Math.Min(item.Width,e.ToolStrip.ClientSize.Width-item.Bounds.Left);
             var text=new Rectangle(left,0,Math.Max(0,width-left-right),item.Height);
+            var flags=TextFormatFlags.SingleLine|TextFormatFlags.VerticalCenter|TextFormatFlags.NoPadding|TextFormatFlags.NoPrefix;
+            if(item==versionLabel){
+                using(var small=new Font(e.TextFont.FontFamily,e.TextFont.Size*.86f))
+                    TextRenderer.DrawText(e.Graphics,e.Text,small,text,Muted,flags);
+                return;
+            }
+            if(item==quotaLine||item==weekLine){
+                int pos=e.Text.IndexOf('%');
+                if(pos>0){
+                    string main=e.Text.Substring(0,pos+1);
+                    using(var strong=new Font(e.TextFont,FontStyle.Bold)){
+                        TextRenderer.DrawText(e.Graphics,main,strong,text,Ink,flags);
+                        int offset=TextRenderer.MeasureText(e.Graphics,main,strong,Size.Empty,flags).Width;
+                        text.X+=offset;text.Width=Math.Max(0,text.Width-offset);
+                    }
+                    TextRenderer.DrawText(e.Graphics,e.Text.Substring(pos+1),e.TextFont,text,Sub,flags);
+                    return;
+                }
+            }
             TextRenderer.DrawText(e.Graphics,e.Text,e.TextFont,text,color,TextFormatFlags.SingleLine|
                 TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis|TextFormatFlags.NoPadding);
         }
@@ -77,7 +97,8 @@ internal static partial class QuotaTray {
     }
     static void StyleMenu(ToolStrip menu){
         menu.Renderer=new MenuSkin();menu.BackColor=Surface;menu.ForeColor=Ink;
-        menu.Font=new Font("Microsoft YaHei UI",10);menu.Padding=new Padding(0,8,0,8);
+        var menuFont=new Font("Microsoft YaHei UI",10);menu.Font=menuFont;
+        menu.Disposed+=delegate{menuFont.Dispose();};menu.Padding=new Padding(0,8,0,8);
         var drop=menu as ToolStripDropDownMenu;
         if(drop!=null){
             drop.ShowImageMargin=false;
@@ -99,7 +120,7 @@ internal static partial class QuotaTray {
             };
         }
         menu.ItemAdded+=delegate(object sender,ToolStripItemEventArgs e){
-            if(e.Item is ToolStripMenuItem)e.Item.Padding=new Padding(14,8,14,8);
+            if(e.Item is ToolStripMenuItem)e.Item.Padding=new Padding(16,e.Item==versionLabel?3:8,16,e.Item==versionLabel?3:8);
         };
         menu.SizeChanged+=delegate{
             if(menu.Width<40||menu.Height<40)return;
@@ -185,12 +206,12 @@ internal static partial class QuotaTray {
                 LabelAt(g,task.ThreadId,13,Sub,44,133,373,24);
             }
             LabelAt(g,"5 小时保留额度",16,Ink,28,y,240,32,true);
-            LabelAt(g,Value+"%",24,Lilac,298,y-4,134,38,true,true);
+            LabelAt(g,Value+"%",24,ReserveColor(Value),298,y-4,134,38,true,true);
             float thumb=40+3.8f*Value;
             Pill(g,Color.FromArgb(78,70,95),40,y+51,380,12,6);
-            if(Value>0)Pill(g,Lilac,40,y+51,Math.Max(12,thumb-40),12,6);
+            if(Value>0)Pill(g,ReserveColor(Value),40,y+51,Math.Max(12,thumb-40),12,6);
             Pill(g,Surface,thumb-8,y+36,16,42,8);
-            Pill(g,Lilac,thumb-3,y+38,6,38,3);
+            Pill(g,ReserveColor(Value),thumb-3,y+38,6,38,3);
             if(task!=null&&task.Loop){
                 LabelAt(g,"最多发送次数",16,Ink,28,y+144,240,32,true);
                 LabelAt(g,Count.ToString(),18,Lilac,321,y+144,50,30,true,true);
@@ -259,9 +280,9 @@ internal static partial class QuotaTray {
             stopTop=listTop+listH+18;tilesTop=stopTop+26;optTop=stopTop+80;reserveTop=optTop+86;footerTop=height-68;
             project=new ProjectPicker(s);chats=new SessionList(s);chats.Rows=rows;
             end=new TimeField(DateTime.Today.AddHours(7).AddDays(DateTime.Now.Hour<7?0:1),s);
-            timed=new ChoiceChip("① 定时结束",s);
-            limited=new ChoiceChip("② 限额度或次数",s){Checked=true};
-            recover=new ChoiceChip("③ 重置后恢复一次",s){Enabled=schedules.Count==0};
+            timed=new ChoiceChip("定时",s,-1);
+            limited=new ChoiceChip("限额 / 限次",s){Checked=true};
+            recover=new ChoiceChip("耗尽恢复",s,1){Enabled=schedules.Count==0};
             cap=new CheckChip("每会话上限（次）",s){Checked=true};
             count=new Stepper(1,99,1,s);
             reserve=new ValueSlider(0,100,floor,s){AccessibleName="本次保留 5 小时额度"};
@@ -274,7 +295,7 @@ internal static partial class QuotaTray {
             put(project,28,92,544,54);
             put(chats,28,listTop,544,listH);
             put(emptyLabel,28,listTop,544,listH);
-            put(timed,28,tilesTop,162,46);put(limited,200,tilesTop,176,46);put(recover,386,tilesTop,186,46);
+            put(timed,28,tilesTop,180,46);put(limited,210,tilesTop,180,46);put(recover,392,tilesTop,180,46);
             put(end,28,optTop,544,52);
             put(cap,32,optTop+6,250,40);
             put(count,432,optTop+4,140,44);
@@ -337,7 +358,7 @@ internal static partial class QuotaTray {
             rows.Clear();
             string selected=project.SelectedItem;
             List<string> labels=new List<string>();
-            if(selected!=null)foreach(var a in all.Where(x=>String.Equals(x.Project,selected,StringComparison.OrdinalIgnoreCase))){
+            if(selected!=null)foreach(var a in all.Where(x=>String.Equals(x.Project,selected,StringComparison.OrdinalIgnoreCase)).OrderByDescending(x=>x.Turn!=null)){
                 if(Recovering&&a.Turn==null)continue;
                 rows.Add(a);labels.Add((a.Turn==null?"空闲   ":"运行   ")+a.Label.Replace("&&","&"));
             }
@@ -409,7 +430,7 @@ internal static partial class QuotaTray {
             LabelAt(g,"会话",15.5f,Ink,28,listTop-29,120,24,true);
             LabelAt(g,Recovering?"仅可选一个运行中的会话":"空闲时直接发送 · 运行中等本轮结束",12,Sub,250,listTop-29,322,24,false,true);
             LabelAt(g,"续作模式",15.5f,Ink,28,stopTop,160,24,true);
-            if(!recover.Enabled)LabelAt(g,"停止其他续作后可使用模式③",12,Sub,200,stopTop,372,24,false,true);
+            if(!recover.Enabled)LabelAt(g,"停止其他续作后可用耗尽恢复",12,Sub,200,stopTop,372,24,false,true);
             if(Timed)LabelAt(g,"到点停止发起，不中断当前轮。",12.5f,Sub,28,optTop+56,300,20);
             else if(Recovering){
                 Pill(g,PanelColor,28,optTop,544,72,16);
@@ -418,8 +439,8 @@ internal static partial class QuotaTray {
             }
             else LabelAt(g,"取消勾选则不限次数，只按额度停止。",12.5f,Sub,28,optTop+56,544,20);
             LabelAt(g,"本次保留 5 小时额度",15.5f,Ink,28,reserveTop,300,28,true);
-            LabelAt(g,reserve.Value+"%",24,Lilac,352,reserveTop-4,220,38,true,true);
-            LabelAt(g,Recovering?"恢复时剩余额度须高于 "+reserve.Value+"%。":"剩余 ≤ "+reserve.Value+"% 停止发起下一轮，已开始的不受影响。",12.5f,Sub,28,reserveTop+74,544,20);
+            LabelAt(g,reserve.Value+"%",24,ReserveColor(reserve.Value),352,reserveTop-4,220,38,true,true);
+            LabelAt(g,Recovering?"恢复时剩余额度须高于 "+reserve.Value+"%。":Timed?"达到保留值后等额度重置，截止前可自动继续。":"剩余 ≤ "+reserve.Value+"% 停止发起下一轮，已开始的不受影响。",12.5f,Sub,28,reserveTop+74,544,20);
             LabelAt(g,hintText,12.5f,hintError?ErrorColor:chats.CheckedCount>0?Lilac:Sub,28,footerTop,296,44);
         }
     }

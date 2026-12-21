@@ -16,7 +16,7 @@ using System.Windows.Forms;
 
 internal static partial class QuotaTray
 {
-    private const string AppVersion = "1.0.1";
+    private const string AppVersion = "1.0.2";
     private static readonly JavaScriptSerializer Json = new JavaScriptSerializer();
 
     private sealed class Limit
@@ -145,7 +145,7 @@ internal static partial class QuotaTray
     {
         Limit limit;
         if (!limits.TryGetValue(minutes, out limit)) return label + " --";
-        return label + " " + limit.Remaining + "% · " + limit.Resets.ToLocalTime().ToString("MM/dd HH:mm");
+        return label + " " + limit.Remaining + "% · " + DisplayTime(limit.Resets);
     }
 
     private static Icon MakeIcon(string value, Color color)
@@ -210,7 +210,9 @@ internal static partial class QuotaTray
                 ? limit.Remaining.ToString("D2", CultureInfo.InvariantCulture)
                 : "--";
             string hint = TrayScheduleHint();
-            tray.Text = "Codex " + Details(limits, minutes, shortWindow ? "5 小时" : "每周") + "\n" + status + (hint.Length > 0 ? " · " + hint : "");
+            string tooltip = "Codex " + Details(limits, minutes, shortWindow ? "5 小时" : "每周") + "\n" + status + (hint.Length > 0 ? " · " + hint : "");
+            if(tooltip.Length>63)tooltip=tooltip.Substring(0,62)+"…";
+            if(tray.Text!=tooltip)tray.Text=tooltip;
             if (value == lastValue && minutes == lastWindow) return;
             var previous = tray.Icon;
             tray.Icon = MakeIcon(value, shortWindow ? Color.FromArgb(163, 220, 255) : Color.FromArgb(232, 205, 255));
@@ -266,6 +268,7 @@ internal static partial class QuotaTray
                 string status = "正在查询";
                 DateTimeOffset? lastSuccess = null;
                 bool querying = false, scanning = false;
+                DateTimeOffset lastAttempt=DateTimeOffset.MinValue;
                 Func<bool> updateIcons = delegate
                 {
                     int? firstX = firstIcon.Left(), secondX = secondIcon.Left();
@@ -277,7 +280,10 @@ internal static partial class QuotaTray
                 EventHandler refresh = async delegate
                 {
                     if (querying || scanning) return;
-                    querying = true; var selected=armed;
+                    querying = true;
+                    lastAttempt=DateTimeOffset.UtcNow;
+                    timer.Stop();timer.Start();
+                    var selected=armed;
                     try
                     {
                         limits = await Task.Run((Func<Dictionary<int, Limit>>)ReadLimits);
@@ -292,6 +298,11 @@ internal static partial class QuotaTray
                               error is OverflowException || error is UnauthorizedAccessException)) throw;
                         status = lastSuccess.HasValue ? "查询失败 · 上次 " + lastSuccess.Value.ToString("HH:mm") : "查询失败";
                         if(!lastSuccess.HasValue)UpdateQuotaMenu(null);
+                        else{
+                            UpdateQuotaMenu(limits);
+                            quotaLine.Text+=" · 上次";
+                            weekLine.Text+=" · 上次";
+                        }
                     }
                     finally { querying = false; }
                     updateIcons();
@@ -300,6 +311,9 @@ internal static partial class QuotaTray
                 AddResume(menu,refresh);
                 menu.Items.Add("退出", null, delegate { Application.ExitThread(); });
                 TrayIconsChanged = delegate { updateIcons(); };
+                menu.Opening+=delegate{
+                    if(DateTimeOffset.UtcNow-lastAttempt>TimeSpan.FromSeconds(60))refresh(null,EventArgs.Empty);
+                };
                 timer.Tick += refresh;
                 var poll=new System.Windows.Forms.Timer{Interval=5000};
                 poll.Tick+=async delegate{
@@ -310,7 +324,7 @@ internal static partial class QuotaTray
                     catch(Exception){StopSchedule("续作异常，已停止");}
                     finally{scanning=false;}
                 };
-                poll.Start();
+                PollingChanged=running=>poll.Enabled=running;
                 int layoutAttempts = 0;
                 layoutTimer.Tick += delegate
                 {
@@ -331,7 +345,7 @@ internal static partial class QuotaTray
                         if(!TryStartScheduleForThread(Active(),launchThread,launchUntil))stateLabel.Text="未能启动命令行指定的续作";
                     }catch(Exception){stateLabel.Text="命令行续作读取会话失败";}
                 }
-                Application.Run();poll.Dispose();
+                Application.Run();PollingChanged=null;TrayIconsChanged=null;poll.Dispose();
             }
         }
     }

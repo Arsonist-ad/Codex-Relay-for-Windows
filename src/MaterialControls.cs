@@ -65,24 +65,62 @@ internal static partial class QuotaTray {
     }
     sealed class ChoiceChip:RadioButton {
         readonly float s; bool over;
-        public ChoiceChip(string label,float scale){
-            s=scale;Text=label;Appearance=Appearance.Button;FlatStyle=FlatStyle.Flat;FlatAppearance.BorderSize=0;UseVisualStyleBackColor=false;
+        readonly int side;
+        public ChoiceChip(string label,float scale,int position=0){
+            side=position;
+            motion.Tick+=Step;s=scale;Text=label;Appearance=Appearance.Button;FlatStyle=FlatStyle.Flat;FlatAppearance.BorderSize=0;UseVisualStyleBackColor=false;
             AutoSize=false;TabStop=true;BackColor=Surface;ForeColor=Ink;Cursor=Cursors.Hand;
             SetStyle(ControlStyles.UserPaint|ControlStyles.AllPaintingInWmPaint|ControlStyles.OptimizedDoubleBuffer|ControlStyles.ResizeRedraw,true);
         }
-        protected override void OnMouseEnter(EventArgs e){over=true;Invalidate();base.OnMouseEnter(e);}
-        protected override void OnMouseLeave(EventArgs e){over=false;Invalidate();base.OnMouseLeave(e);}
-        protected override void OnCheckedChanged(EventArgs e){Invalidate();base.OnCheckedChanged(e);}
-        protected override void OnEnabledChanged(EventArgs e){Invalidate();base.OnEnabledChanged(e);}
+        readonly Timer motion=new Timer{Interval=16};
+        Color from,shown; int began;
+        bool pressed;
+        Color Target{
+            get{return !Enabled?Color.FromArgb(45,42,54):pressed?TrackColor:Checked?LilacSoft:over?HoverColor:PanelColor;}
+        }
+        void Animate(){
+            if(!Visible||!IsHandleCreated||!SystemInformation.IsMenuAnimationEnabled){
+                motion.Stop();shown=Target;Invalidate();return;
+            }
+            from=shown.IsEmpty?Target:shown;
+            began=Environment.TickCount;
+            motion.Start();
+        }
+        void Step(object sender,EventArgs e){
+            double t=Math.Min(1,Math.Max(0,unchecked(Environment.TickCount-began)/170.0));
+            if(t>=1)motion.Stop();
+            double f=1-Math.Pow(1-t,3);
+            Color to=Target;
+            shown=Color.FromArgb((int)(from.R+(to.R-from.R)*f),(int)(from.G+(to.G-from.G)*f),(int)(from.B+(to.B-from.B)*f));
+            Invalidate();
+        }
+        protected override void Dispose(bool disposing){if(disposing)motion.Dispose();base.Dispose(disposing);}
+        protected override void OnMouseEnter(EventArgs e){over=true;Animate();base.OnMouseEnter(e);}
+        protected override void OnMouseLeave(EventArgs e){over=pressed=false;Animate();base.OnMouseLeave(e);}
+        protected override void OnMouseDown(MouseEventArgs e){pressed=e.Button==MouseButtons.Left;Animate();base.OnMouseDown(e);}
+        protected override void OnMouseUp(MouseEventArgs e){pressed=false;Animate();base.OnMouseUp(e);}
+        protected override void OnCheckedChanged(EventArgs e){Animate();base.OnCheckedChanged(e);}
+        protected override void OnEnabledChanged(EventArgs e){Animate();base.OnEnabledChanged(e);}
         protected override void OnPaint(PaintEventArgs e){
             var g=e.Graphics;g.Clear(BackColor);g.SmoothingMode=SmoothingMode.AntiAlias;
-            Color fill=Checked?LilacSoft:(over?Color.FromArgb(63,58,76):PanelColor);
-            Color ink=Checked?Lilac:(over?Ink:Sub);
-            if(!Enabled){fill=Color.FromArgb(45,42,54);ink=Muted;}
-            Pill(g,fill,0,0,Width,Height,Height/2f);
+            if(!motion.Enabled)shown=Target;
+            Color ink=!Enabled?Muted:Checked?Lilac:over?Ink:Sub;
+
+            using(var brush=new SolidBrush(shown)){
+                if(side==0)g.FillRectangle(brush,ClientRectangle);
+                else Pill(g,shown,side<0?0:-Height,0,Width+Height,Height,Height/2f);
+            }
             if(Focused&&ShowFocusCues)Ring(g,Lilac,2*s,2*s,Width-4*s,Height-4*s,Height/2f-2*s,1.8f*s);
-            using(var f=new Font("Microsoft YaHei UI",14.5f*s,Checked?FontStyle.Bold:FontStyle.Regular,GraphicsUnit.Pixel))
-                TextRenderer.DrawText(g,Text,f,ClientRectangle,ink,TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|TextFormatFlags.NoPrefix|TextFormatFlags.NoPadding);
+            using(var f=new Font("Microsoft YaHei UI",14.5f*s,Checked?FontStyle.Bold:FontStyle.Regular,GraphicsUnit.Pixel)){
+                var rect=ClientRectangle;
+                if(Checked){
+                    int w=TextRenderer.MeasureText(g,Text,f,Size.Empty,TextFormatFlags.NoPadding).Width;
+                    float x=(Width-w)/2-20*s,y=Height/2f;
+                    using(var pen=new Pen(ink,2*s))g.DrawLines(pen,new[]{new PointF(x,y),new PointF(x+5*s,y+5*s),new PointF(x+14*s,y-5*s)});
+                    rect.X+=(int)(11*s);
+                }
+                TextRenderer.DrawText(g,Text,f,rect,ink,TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|TextFormatFlags.NoPrefix|TextFormatFlags.NoPadding);
+            }
         }
     }
     sealed class CheckChip:CheckBox {
@@ -227,10 +265,10 @@ internal static partial class QuotaTray {
             float cy=Height/2f, left=Pad, right=Width-Pad, trackH=12*s;
             Pill(g,TrackColor,left,cy-trackH/2,Math.Max(trackH,right-left),trackH,trackH/2);
             float center=left+(right-left)*(value-min)/Math.Max(1,max-min);
-            if(value>min)Pill(g,Lilac,left,cy-trackH/2,Math.Max(trackH,center-left),trackH,trackH/2);
+            if(value>min)Pill(g,ReserveColor(value),left,cy-trackH/2,Math.Max(trackH,center-left),trackH,trackH/2);
             float tw=16*s, th=40*s;
             Pill(g,Surface,center-tw/2,cy-th/2,tw,th,tw/2);
-            Pill(g,Lilac,center-3*s,cy-18*s,6*s,36*s,3*s);
+            Pill(g,ReserveColor(value),center-3*s,cy-18*s,6*s,36*s,3*s);
             if(Focused&&ShowFocusCues)Ring(g,Lilac,1*s,1*s,Width-2*s,Height-2*s,20*s,1.5f*s);
         }
     }
@@ -417,14 +455,14 @@ internal static partial class QuotaTray {
             }
             float avail=Math.Max(8*s,limitX-textX);
             if(suffix.Length>0){
-                using(var f=new Font("Microsoft YaHei UI",14.5f*s,FontStyle.Regular,GraphicsUnit.Pixel))
+                using(var f=new Font("Microsoft YaHei UI",15f*s,FontStyle.Regular,GraphicsUnit.Pixel))
                     TextRenderer.DrawText(g,title,f,new Rectangle((int)textX,(int)(b.Y+6*s),(int)avail,(int)(22*s)),Ink,
                         TextFormatFlags.Left|TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis|TextFormatFlags.NoPrefix|TextFormatFlags.NoPadding);
                 using(var f=new Font("Microsoft YaHei UI",11f*s,FontStyle.Regular,GraphicsUnit.Pixel))
                     TextRenderer.DrawText(g,suffix,f,new Rectangle((int)textX,(int)(b.Y+27*s),(int)avail,(int)(17*s)),Muted,
                         TextFormatFlags.Left|TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis|TextFormatFlags.NoPrefix|TextFormatFlags.NoPadding);
             }else{
-                using(var f=new Font("Microsoft YaHei UI",14.5f*s,FontStyle.Regular,GraphicsUnit.Pixel))
+                using(var f=new Font("Microsoft YaHei UI",15f*s,FontStyle.Regular,GraphicsUnit.Pixel))
                     TextRenderer.DrawText(g,title,f,new Rectangle((int)textX,b.Y,(int)avail,b.Height),Ink,
                         TextFormatFlags.Left|TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis|TextFormatFlags.NoPrefix|TextFormatFlags.NoPadding);
             }

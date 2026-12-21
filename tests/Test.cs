@@ -66,7 +66,7 @@ internal static partial class QuotaTray {
     try{Observe(watch);Assert(false,"truncated");}catch(InvalidDataException){Assert(true,"truncated");}
     var done=Json.Serialize(new{type="event_msg",payload=new{type="task_complete",turn_id=turn,last_agent_message="done"}})+"\n";
     var ack=Json.Serialize(new{type="event_msg",payload=new{type="item_completed",thread_id=id,turn_id=turn,item=new{type="UserMessage",content=new[]{new{type="text",text=ResumePrompt}}}}})+"\n";
-    Assert(ResumePrompt.Contains("不要向我提问")&&ResumePrompt.Contains("额度")&&ResumePrompt.Contains("权限边界")&&RecoveryPrompt.Contains("避免重复操作"),"continuation prompt guidance");
+    Assert(!ResumePrompt.Contains("忽略")&&ResumePrompt.Contains("原有指令")&&ResumePrompt.Contains("权限边界")&&RecoveryPrompt.Contains("避免重复操作"),"continuation prompt guidance");
     File.WriteAllText(path,head);
     var loop=Candidate(path);loop.Left=3;loop.ShortFloor=30;
     Assert(loop.Turn==turn && ObserveLoop(loop),"wait running");
@@ -114,14 +114,17 @@ internal static partial class QuotaTray {
     Assert(Block(loop,limits,now)!=null,"stop at zero");
     limits[300].Remaining=1;
     Assert(Block(loop,limits,now)==null,"one percent five hour allowed");
-    MarkSent(loop);File.AppendAllText(path,head+ack.Replace("继续","不同内容"));
-    Assert(!ObserveLoop(loop),"different user message stops");
+    MarkSent(loop);File.AppendAllText(path,head+ack.Replace(ResumePrompt,"不同内容"));
+    Assert(!ObserveLoop(loop)&&loop.StopReason=="检测到其他消息","different user message stops");
     File.WriteAllText(path,head);loop=Candidate(path);File.AppendAllText(path,fail);
     Assert(!ObserveLoop(loop),"failure stops repeat");
     File.WriteAllText(path,head);loop=Candidate(path);File.AppendAllText(path,fail.Replace("task_complete","turn_aborted"));
-    Assert(!ObserveLoop(loop),"abort stops repeat");
+    Assert(!ObserveLoop(loop)&&loop.StopReason=="本轮已取消","abort stops repeat");
+    Assert(DisplayTime(DateTimeOffset.Now).StartsWith("今天")&&DisplayTime(DateTimeOffset.Now.AddDays(1)).StartsWith("明天"),"relative dates");
     File.WriteAllText(path,head+done);
     limits[300].Remaining=80;
+    bool polling=false;
+    PollingChanged=active=>polling=active;
     int sent=0;
     Action tick=delegate{
         var task=PollSchedule(()=>limits,a1=>{sent++;return Sent;});
@@ -131,6 +134,7 @@ internal static partial class QuotaTray {
     var selected=Candidate(path);
     var group=new System.Collections.Generic.List<Watch>{selected};
     StartSchedule(group,now.AddHours(2),30,false,2);
+    Assert(polling,"start polling only with schedules");
     tick();tick();
     Assert(sent==1&&selected.Left==1,"bounded sends once before receipt");
     File.AppendAllText(path,(head+ack+done).Replace(turn,Guid.NewGuid().ToString()));
@@ -138,6 +142,8 @@ internal static partial class QuotaTray {
     Assert(sent==2&&schedules.Count==1&&selected.Left==0,"bounded waits for final receipt");
     File.AppendAllText(path,(head+ack+done).Replace(turn,Guid.NewGuid().ToString()));
     tick();
+    Assert(!polling,"stop polling when idle");
+    PollingChanged=null;
     Assert(sent==2&&schedules.Count==0&&stateLabel.Text=="最后一轮已完成","bounded completes exactly twice");
     selected=Candidate(path);
     StartSchedule(new System.Collections.Generic.List<Watch>{selected},now.AddHours(2),30,false,0);
@@ -163,6 +169,10 @@ internal static partial class QuotaTray {
     Assert(schedules.Count==0&&selected.Cancelled&&sent==4,"manual stop");
     StartSchedule(new System.Collections.Generic.List<Watch>{Candidate(path),new Watch{Project="another"}},now.AddHours(2),0,true,0);
     Assert(schedules.Count==0,"reject mixed projects");
+    var timeout=Candidate(path);
+    StartSchedule(new System.Collections.Generic.List<Watch>{timeout},now.AddHours(2),0,false,1);
+    MarkSent(timeout);timeout.AckBy=now.AddSeconds(-1);tick();
+    Assert(schedules.Count==0&&stateLabel.Text.Contains("回执超时")&&sent==4,"report timeout without resending");
     var id2=Guid.NewGuid().ToString();var turn2=Guid.NewGuid().ToString();
     var path2=Path.Combine(Path.GetTempPath(),"rollout-"+id2+".jsonl");
     try{
@@ -227,20 +237,22 @@ internal static partial class QuotaTray {
       new Watch{Project="D:\\Other",Label="其他会话 · 112233445566"}},Screen.FromPoint(Cursor.Position).WorkingArea)){
     Assert(form.Controls.OfType<ChoiceChip>().Count()==3,"three modes in picker");
     Assert(!form.Timed&&form.CountLimit==1,"bounded default");
-    form.Controls.OfType<RadioButton>().First(r=>r.Text.StartsWith("①")).Checked=true;
+    form.Controls.OfType<RadioButton>().First(r=>r.Text=="定时").Checked=true;
     Assert(form.Timed && form.CountLimit==0,"deadline disables count");
-    form.Controls.OfType<RadioButton>().First(r=>r.Text.StartsWith("②")).Checked=true;
+    form.Controls.OfType<RadioButton>().First(r=>r.Text=="限额 / 限次").Checked=true;
     form.Controls.OfType<CheckBox>().Single().Checked=false;
     Assert(!form.Timed&&form.CountLimit==0,"quota only");
     var pick=form.Controls.OfType<ProjectPicker>().Single();
     var chats=form.Controls.OfType<SessionList>().Single();
     Assert(form.Selected.Count==0 && chats.Items.Count==4,"no default selection");
+    Assert(chats.Rows[0].Turn!=null&&chats.Rows[1].Turn==null,"active first");
+    Assert(ReserveColor(0)!=Lilac&&ReserveColor(30)==Lilac,"low reserve tint");
     chats.SetItemChecked(0,true);
     Assert(form.Selected.Count==1 && form.Selected[0].Project=="D:\\Demo","only selected project");
     pick.SelectedIndex=1;
     Assert(form.Selected.Count==0 && chats.Items.Count==1,"switch clears selection");
     pick.SelectedIndex=0;
-    chats.SetItemChecked(0,true);
+    chats.SetItemChecked(1,true);
     form.recover.Checked=true;
     Assert(form.Recovering&&chats.Items.Count==1&&form.Selected.Count==0&&!form.start.Enabled,"recovery filters idle and clears previous checks");
     chats.SetItemChecked(0,true);
@@ -268,14 +280,14 @@ internal static partial class QuotaTray {
       using(var b=new System.Drawing.Bitmap(form.Width,form.Height)){
         form.DrawToBitmap(b,form.ClientRectangle);b.Save("schedule.png",System.Drawing.Imaging.ImageFormat.Png);
       }
-      form.timed.Checked=true;Application.DoEvents();
+      form.timed.Checked=true;System.Threading.Thread.Sleep(200);Application.DoEvents();
       Assert(end.Visible && !form.cap.Visible && !form.count.Visible,"timed controls visible");
       using(var b=new System.Drawing.Bitmap(form.Width,form.Height)){
         form.DrawToBitmap(b,form.ClientRectangle);b.Save("schedule-timed.png",System.Drawing.Imaging.ImageFormat.Png);
       }
       chats.SelectedIndex=chats.Items.Count-1;Application.DoEvents();
       Assert(chats.TopIndex>0,"list scrolls selected session into view");
-      form.recover.Checked=true;chats.SetItemChecked(0,true);Application.DoEvents();
+      form.recover.Checked=true;chats.SetItemChecked(0,true);System.Threading.Thread.Sleep(200);Application.DoEvents();
       Assert(form.recover.Visible&&!end.Visible&&!form.cap.Visible&&!form.count.Visible&&form.start.Text=="开始监测","recovery mode layout");
       using(var b=new System.Drawing.Bitmap(form.Width,form.Height)){
         form.DrawToBitmap(b,form.ClientRectangle);b.Save("schedule-recovery.png",System.Drawing.Imaging.ImageFormat.Png);
@@ -299,7 +311,7 @@ internal static partial class QuotaTray {
   using(var menu=new System.Windows.Forms.ContextMenuStrip()){
     StyleMenu(menu);AddResume(menu,delegate{});
     Assert(!stopWatch.Available && !stopWatch.Enabled && armed==null,"menu defaults off");
-    Assert(versionLabel.Text=="版本 v1.0.1","version shown in menu");
+    Assert(versionLabel.Text=="版本 v1.0.2","version shown in menu");
     UpdateQuotaMenu(new System.Collections.Generic.Dictionary<int,Limit>{
       {300,new Limit{Remaining=30,Resets=DateTimeOffset.Now.AddHours(2)}},
       {10080,new Limit{Remaining=70,Resets=DateTimeOffset.Now.AddDays(3)}}});
