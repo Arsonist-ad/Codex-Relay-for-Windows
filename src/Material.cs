@@ -21,10 +21,10 @@ internal static partial class QuotaTray {
     static int floor=ReadFloor();
     static readonly ToolStripMenuItem setting=new ToolStripMenuItem();
     static readonly Color Lilac=Color.FromArgb(206,189,255),Surface=Color.FromArgb(32,30,38),
-        Ink=Color.FromArgb(241,236,246), Sub=Color.FromArgb(202,196,212), PanelColor=Color.FromArgb(52,48,62),
+        Ink=Color.FromArgb(241,236,246), Sub=Color.FromArgb(217,211,230), PanelColor=Color.FromArgb(52,48,62),
         LilacSoft=Color.FromArgb(78,63,111), OnLilac=Color.FromArgb(48,29,89),
         HoverColor=Color.FromArgb(72,61,96), TrackColor=Color.FromArgb(78,70,95),
-        Muted=Color.FromArgb(150,143,164), CheckOutline=Color.FromArgb(126,117,149),
+        Muted=Color.FromArgb(179,172,195), CheckOutline=Color.FromArgb(126,117,149),
         ErrorColor=Color.FromArgb(255,180,171);
     static GraphicsPath Round(RectangleF r,float radius){
         var path=new GraphicsPath();float d=2*radius;
@@ -40,11 +40,68 @@ internal static partial class QuotaTray {
         using(var path=Round(new RectangleF(x,y,w,h),r))
         using(var pen=new Pen(color,width)){pen.Alignment=PenAlignment.Inset;g.DrawPath(pen,path);}
     }
+    static Font UiFont(float size,float scale,FontStyle style=FontStyle.Regular){
+        return new Font("Microsoft YaHei UI",(float)Math.Round(size*scale,MidpointRounding.AwayFromZero),style,GraphicsUnit.Pixel);
+    }
+    // Shapes use logical units. GDI text needs a font and a rectangle in device pixels.
     static void LabelAt(Graphics g,string text,float size,Color color,float x,float top,float w,float h,bool bold=false,bool right=false){
-        using(var f=new Font("Microsoft YaHei UI",size,bold?FontStyle.Bold:FontStyle.Regular,GraphicsUnit.Pixel))
-        using(var brush=new SolidBrush(color))
-        using(var fmt=new StringFormat{LineAlignment=StringAlignment.Center,Alignment=right?StringAlignment.Far:StringAlignment.Near,Trimming=StringTrimming.EllipsisCharacter,FormatFlags=StringFormatFlags.NoWrap})
-            g.DrawString(text,f,brush,new RectangleF(x,top,w,h),fmt);
+        float scale;
+        using(var matrix=g.Transform)scale=matrix.Elements[0];
+        var bounds=Rectangle.FromLTRB((int)Math.Round(x*scale),(int)Math.Round(top*scale),
+            (int)Math.Round((x+w)*scale),(int)Math.Round((top+h)*scale));
+        var flags=TextFormatFlags.VerticalCenter|TextFormatFlags.SingleLine|TextFormatFlags.NoPadding|
+            TextFormatFlags.NoPrefix|TextFormatFlags.EndEllipsis;
+        if(right)flags|=TextFormatFlags.Right;
+        var state=g.Save();
+        try{
+            g.ResetTransform();
+            using(var font=UiFont(Math.Max(13,size),scale,bold?FontStyle.Bold:FontStyle.Regular))
+                TextRenderer.DrawText(g,text,font,bounds,color,flags);
+        }finally{g.Restore(state);}
+    }
+    interface IScaleControl { void SetScale(float scale); }
+    abstract class DpiForm:Form {
+        protected float s;
+        Size original;
+        float initial;
+        readonly Dictionary<Control,Rectangle> layout=new Dictionary<Control,Rectangle>();
+        Font owned;
+        protected void CaptureLayout(){
+            initial=s;original=ClientSize;
+            foreach(Control c in Controls)layout[c]=c.Bounds;
+            Font=owned=UiFont(14,s);
+        }
+        public void ApplyScale(float scale){
+            if(initial==0||scale==s)return;
+            SuspendLayout();
+            try{
+                s=scale;
+                float ratio=s/initial;
+                Func<int,int> px=v=>(int)Math.Round(v*ratio);
+                ClientSize=new Size(px(original.Width),px(original.Height));
+                using(var path=Round(ClientRectangle,28*s))Region=new Region(path);
+                var old=owned;Font=owned=UiFont(14,s);old.Dispose();
+                foreach(var pair in layout){
+                    var control=pair.Key;var b=pair.Value;
+                    var scalable=control as IScaleControl;
+                    if(scalable!=null)scalable.SetScale(s);
+                    control.SetBounds(px(b.X),px(b.Y),px(b.Width),px(b.Height));
+                }
+            }finally{ResumeLayout();Invalidate(true);}
+        }
+        protected override void WndProc(ref Message m){
+            if(m.Msg==0x02E0&&initial!=0){
+                var at=new Point(Marshal.ReadInt32(m.LParam),Marshal.ReadInt32(m.LParam,4));
+                ApplyScale(LayoutScale(m.WParam.ToInt32()&65535));
+                Location=at;
+                return;
+            }
+            base.WndProc(ref m);
+        }
+        protected override void Dispose(bool disposing){
+            base.Dispose(disposing);
+            if(disposing&&owned!=null){owned.Dispose();owned=null;}
+        }
     }
     sealed class MenuSkin:ToolStripProfessionalRenderer {
         public MenuSkin(){RoundedEdges=false;}
@@ -69,7 +126,7 @@ internal static partial class QuotaTray {
             var text=new Rectangle(left,0,Math.Max(0,width-left-right),item.Height);
             var flags=TextFormatFlags.SingleLine|TextFormatFlags.VerticalCenter|TextFormatFlags.NoPadding|TextFormatFlags.NoPrefix;
             if(item==versionLabel){
-                using(var small=new Font(e.TextFont.FontFamily,e.TextFont.Size*.86f))
+                using(var small=UiFont(13,e.TextFont.Size/14f))
                     TextRenderer.DrawText(e.Graphics,e.Text,small,text,Muted,flags);
                 return;
             }
@@ -97,11 +154,21 @@ internal static partial class QuotaTray {
     }
     static void StyleMenu(ToolStrip menu){
         menu.Renderer=new MenuSkin();menu.BackColor=Surface;menu.ForeColor=Ink;
-        var menuFont=new Font("Microsoft YaHei UI",10);menu.Font=menuFont;
+        var menuFont=UiFont(14,MonitorScale(Screen.FromPoint(Cursor.Position).WorkingArea));menu.Font=menuFont;
         menu.Disposed+=delegate{menuFont.Dispose();};menu.Padding=new Padding(0,8,0,8);
         var drop=menu as ToolStripDropDownMenu;
         if(drop!=null){
             drop.ShowImageMargin=false;
+            drop.Opening+=delegate{
+                var owner=drop.OwnerItem==null?null:drop.OwnerItem.Owner;
+                var screen=owner==null?Screen.FromPoint(Cursor.Position):Screen.FromRectangle(owner.Bounds);
+                float scale=MonitorScale(screen.WorkingArea);
+                if(menuFont.Size!=(float)Math.Round(14*scale,MidpointRounding.AwayFromZero)){
+                    var old=menuFont;
+                    menu.Font=menuFont=UiFont(14,scale);
+                    old.Dispose();
+                }
+            };
             drop.Opened+=delegate{
                 var owner=drop.OwnerItem==null?null:drop.OwnerItem.Owner;
                 var area=Screen.FromRectangle((owner??drop).Bounds).WorkingArea;
@@ -154,10 +221,9 @@ internal static partial class QuotaTray {
                 using(var pen=new Pen(Primary?Surface:Lilac,2))g.DrawPath(pen,path);
         }
     }
-    sealed class Sheet:Form {
+    sealed class Sheet:DpiForm {
         public int Count {get;set;} public int Value {get;set;}
         readonly Watch task;
-        readonly float s;
         readonly int y;
         bool sliding; Chip thirty,zero,plus,minus;
         int Px(int n){return (int)Math.Round(n*s);}
@@ -166,12 +232,12 @@ internal static partial class QuotaTray {
             FormBorderStyle=FormBorderStyle.None;AutoScaleMode=AutoScaleMode.None;
             StartPosition=FormStartPosition.CenterScreen;BackColor=Surface;DoubleBuffered=true;
             Text=task==null?"5 小时额度保护":"确认自动续作";KeyPreview=true;
-            using(var g=CreateGraphics())s=g.DpiX/96f;
+            s=MonitorScale(Screen.FromPoint(Cursor.Position).WorkingArea);
             ClientSize=new Size(Px(460),Px(y+334));
             using(var path=Round(new RectangleF(0,0,Width,Height),28*s))Region=new Region(path);
             var cancel=new Chip("取消",false){DialogResult=DialogResult.Cancel};
             var ok=new Chip(task==null?"保存设置":task.Loop?"开始续作":"确认恢复",true){DialogResult=DialogResult.OK};
-            Font=new Font("Microsoft YaHei UI",10.5f);
+
             cancel.SetBounds(Px(196),Px(y+266),Px(96),Px(44));
             ok.SetBounds(Px(304),Px(y+266),Px(128),Px(44));
             Controls.Add(cancel);Controls.Add(ok); cancel.CreateControl();ok.CreateControl();CancelButton=cancel;ActiveControl=cancel;
@@ -182,6 +248,7 @@ internal static partial class QuotaTray {
                 minus.Click+=delegate{Count=Math.Max(1,Count-1);Invalidate();};
                 plus.Click+=delegate{Count=Math.Min(99,Count+1);Invalidate();};
             }
+            CaptureLayout();
             Change(Value);
             AccessibleDescription="左右方向键调整5 小时额度保留百分比，Esc 取消";
         }
@@ -190,7 +257,6 @@ internal static partial class QuotaTray {
         }
         protected override void OnPaint(PaintEventArgs e){
             base.OnPaint(e);var g=e.Graphics;g.ScaleTransform(s,s);g.SmoothingMode=SmoothingMode.AntiAlias;
-            g.TextRenderingHint=System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
             Pill(g,Color.FromArgb(78,63,111),28,26,48,48,24);
             using(var p=new Pen(Lilac,2.6f)){
                 p.StartCap=p.EndCap=LineCap.Round;g.DrawArc(p,41,39,22,22,-65,285);
@@ -216,7 +282,7 @@ internal static partial class QuotaTray {
                 LabelAt(g,"最多发送次数",16,Ink,28,y+144,240,32,true);
                 LabelAt(g,Count.ToString(),18,Lilac,321,y+144,50,30,true,true);
             }else LabelAt(g,"不额外保留周额度",14,Sub,28,y+143,400,30);
-            LabelAt(g,"剩余 ≤ "+Value+"% 就停止发起下一轮，已开始的任务不受影响。",13,Sub,28,y+193,410,23);
+            LabelAt(g,"剩余 ≤ "+Value+"% 时不再发送，不中断当前轮。",13,Sub,28,y+193,410,23);
             LabelAt(g,task==null?"不会更改已授权的发送次数。":armed!=null?"确认后将替换原来的监测任务。":task.Loop?"首条计入次数。请保持对话打开，手动插话会停止续作。":"请保持原会话和托盘打开。",13,Sub,28,y+217,410,23);
         }
         void Change(int n){
@@ -240,8 +306,7 @@ internal static partial class QuotaTray {
         }
         protected override void OnMouseUp(MouseEventArgs e){Capture=false;sliding=false;}
     }
-    sealed class ScheduleForm:Form {
-        readonly float s;
+    sealed class ScheduleForm:DpiForm {
         readonly List<Watch> all;
         readonly List<Watch> rows=new List<Watch>();
         public readonly ProjectPicker project;
@@ -267,10 +332,10 @@ internal static partial class QuotaTray {
         public int Reserve{get{return reserve.Value;}}
         public ProjectPopup ProjectMenu{get{return projectMenu;}}
         public ScheduleForm(List<Watch> list,Rectangle area){
-            all=list;Text="按项目选择对话";BackColor=Surface;ForeColor=Ink;Font=new Font("Microsoft YaHei UI",10);
+            all=list;Text="按项目选择对话";BackColor=Surface;ForeColor=Ink;
             FormBorderStyle=FormBorderStyle.None;MaximizeBox=MinimizeBox=false;AutoScaleMode=AutoScaleMode.None;
             StartPosition=FormStartPosition.Manual;KeyPreview=true;DoubleBuffered=true;
-            using(var g=CreateGraphics())s=g.DpiX/96f;
+            s=MonitorScale(area);
             Func<int,int> px=n=>(int)Math.Round(n*s);
             int avail=(int)Math.Floor((area.Height-24)/s),listH=156;
             if(avail<696){int fit=(avail-540)/52;if(fit<1)fit=1;if(fit>3)fit=3;listH=52*fit;}
@@ -289,7 +354,7 @@ internal static partial class QuotaTray {
             oneHour=new LinkButton("1 小时后",s);morning=new LinkButton("明早 07:00",s);threeDays=new LinkButton("3 天后",s);
             start=new Chip("开始续作",true);cancel=new Chip("取消",false){DialogResult=DialogResult.Cancel};
             close=new CloseChip(s);
-            emptyLabel=new Label{Text="这个项目没有可用会话",ForeColor=Sub,BackColor=PanelColor,TextAlign=ContentAlignment.MiddleCenter,Font=new Font("Microsoft YaHei UI",13f*s,FontStyle.Regular,GraphicsUnit.Pixel),AutoSize=false,TabStop=false};
+            emptyLabel=new Label{Text="这个项目没有可用会话",ForeColor=Sub,BackColor=PanelColor,TextAlign=ContentAlignment.MiddleCenter,AutoSize=false,TabStop=false};
             Action<Control,int,int,int,int> put=(c,x,top,w,h)=>{c.SetBounds(px(x),px(top),px(w),px(h));Controls.Add(c);};
             put(close,536,24,36,36);
             put(project,28,92,544,54);
@@ -323,9 +388,10 @@ internal static partial class QuotaTray {
             reserve.ValueChanged+=delegate{Invalidate();};
             end.ValueChanged+=delegate{if(hintError)SetHint(DefaultHint());};
             oneHour.Click+=delegate{end.SetValue(DateTime.Now.AddHours(1));};
-            morning.Click+=delegate{DateTime now=DateTime.Now;DateTime target=now.Date.AddHours(7);if(now.Hour>=7)target=target.AddDays(1);end.SetValue(target);};
+            morning.Click+=delegate{end.SetValue(DateTime.Today.AddDays(1).AddHours(7));};
             threeDays.Click+=delegate{end.SetValue(DateTime.Now.AddDays(3));};
             project.Click+=delegate{ShowProjectMenu();};
+            end.DropDownRequested+=delegate{ShowDeadlineMenu();};
             close.Click+=delegate{DialogResult=DialogResult.Cancel;};
             start.Click+=delegate{
                 if(Selected.Count==0)return;
@@ -339,6 +405,7 @@ internal static partial class QuotaTray {
             UpdateMode();
             foreach(var path in all.Select(a=>a.Project).Distinct(StringComparer.OrdinalIgnoreCase))project.Items.Add(path);
             if(project.Items.Count>0)project.SelectedIndex=0;else LoadSessions();
+            CaptureLayout();
             Location=new Point(area.Left+(area.Width-Width)/2,area.Top+(area.Height-Height)/2);
         }
         protected override void OnShown(EventArgs e){base.OnShown(e);project.Focus();}
@@ -384,21 +451,36 @@ internal static partial class QuotaTray {
         }
         public void ShowProjectMenu(){
             if(projectMenu!=null||project.Items.Count==0)return;
-            ProjectPopup popup=new ProjectPopup(project.Items,project.SelectedIndex,project.Width,s);
+            ShowPicker(project,new ProjectPopup(project.Items,project.SelectedIndex,project.Width,s),
+                index=>project.SelectedIndex=index);
+        }
+        public void ShowDeadlineMenu(){
+            if(!Timed||projectMenu!=null)return;
+            DateTime now=DateTime.Now;
+            now=now.Date.AddHours(now.Hour).AddMinutes(now.Minute);
+            var labels=new[]{"30 分钟后","1 小时后","2 小时后","4 小时后","8 小时后","明早 07:00","3 天后"};
+            var values=new[]{now.AddMinutes(30),now.AddHours(1),now.AddHours(2),now.AddHours(4),
+                now.AddHours(8),now.Date.AddDays(1).AddHours(7),now.AddDays(3)};
+            var popup=new ProjectPopup(labels,end.Valid?Array.IndexOf(values,end.Value):-1,end.Width,s){
+                Text="选择截止时间",Details=values.Select(v=>DisplayTime(new DateTimeOffset(v))).ToList()
+            };
+            ShowPicker(end,popup,index=>end.SetValue(values[index]));
+        }
+        void ShowPicker(Control anchor,ProjectPopup popup,Action<int> select){
             projectMenu=popup;
             Rectangle area=Screen.FromControl(this).WorkingArea;
-            Point at=project.PointToScreen(new Point(0,project.Height+4));
+            Point at=anchor.PointToScreen(new Point(0,anchor.Height+4));
             int x=Math.Max(area.Left,Math.Min(at.X,area.Right-popup.Width));
             int y=at.Y;
-            if(y+popup.Height>area.Bottom)y=project.PointToScreen(Point.Empty).Y-popup.Height-4;
+            if(y+popup.Height>area.Bottom)y=anchor.PointToScreen(Point.Empty).Y-popup.Height-4;
             y=Math.Max(area.Top,Math.Min(y,area.Bottom-popup.Height));
             popup.Location=new Point(x,y);
             popup.FormClosed+=delegate{
                 if(projectMenu==popup)projectMenu=null;
                 int chosen=popup.ChosenIndex;
-                if(chosen>=0)project.SelectedIndex=chosen;
+                if(chosen>=0)select(chosen);
                 try{popup.Dispose();}catch(Exception){}
-                if(!IsDisposed)try{Activate();project.Focus();}catch(Exception){}
+                if(!IsDisposed)try{Activate();if(anchor==end)end.FocusInput();else project.Focus();}catch(Exception){}
             };
             popup.Show(this);
         }
@@ -417,7 +499,6 @@ internal static partial class QuotaTray {
         protected override void OnMouseUp(MouseEventArgs e){dragging=false;Capture=false;base.OnMouseUp(e);}
         protected override void OnPaint(PaintEventArgs e){
             base.OnPaint(e);var g=e.Graphics;g.ScaleTransform(s,s);g.SmoothingMode=SmoothingMode.AntiAlias;
-            g.TextRenderingHint=System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
             Pill(g,LilacSoft,28,24,48,48,24);
             using(var p=new Pen(Lilac,2.6f)){
                 p.StartCap=p.EndCap=LineCap.Round;p.LineJoin=LineJoin.Round;
@@ -427,18 +508,18 @@ internal static partial class QuotaTray {
             }
             LabelAt(g,"按项目选择对话",21,Ink,88,20,430,33,true);
             LabelAt(g,Recovering?"先选项目，再选择要监测的会话":"选一个项目，再勾选要续作的会话",13,Sub,88,51,430,24);
-            LabelAt(g,"会话",15.5f,Ink,28,listTop-29,120,24,true);
+            LabelAt(g,"会话",16,Ink,28,listTop-29,120,24,true);
             LabelAt(g,Recovering?"仅可选一个运行中的会话":"空闲时直接发送 · 运行中等本轮结束",12,Sub,250,listTop-29,322,24,false,true);
-            LabelAt(g,"续作模式",15.5f,Ink,28,stopTop,160,24,true);
+            LabelAt(g,"续作模式",16,Ink,28,stopTop,160,24,true);
             if(!recover.Enabled)LabelAt(g,"停止其他续作后可用耗尽恢复",12,Sub,200,stopTop,372,24,false,true);
-            if(Timed)LabelAt(g,"到点停止发起，不中断当前轮。",12.5f,Sub,28,optTop+56,300,20);
+            if(Timed)LabelAt(g,"到点停止发送，当前轮继续。",12.5f,Sub,28,optTop+56,300,20);
             else if(Recovering){
                 Pill(g,PanelColor,28,optTop,544,72,16);
                 LabelAt(g,"仅在任务因额度耗尽而中断时生效",15,Ink,44,optTop+9,510,25,true);
-                LabelAt(g,"确认额度重置后发送一次续作指令。正常结束或手动取消时不发送。",13,Sub,44,optTop+36,510,25);
+                LabelAt(g,"额度重置后续作一次。正常结束或手动取消时不发送。",13,Sub,44,optTop+36,510,25);
             }
             else LabelAt(g,"取消勾选则不限次数，只按额度停止。",12.5f,Sub,28,optTop+56,544,20);
-            LabelAt(g,"本次保留 5 小时额度",15.5f,Ink,28,reserveTop,300,28,true);
+            LabelAt(g,"本次保留 5 小时额度",16,Ink,28,reserveTop,300,28,true);
             LabelAt(g,reserve.Value+"%",24,ReserveColor(reserve.Value),352,reserveTop-4,220,38,true,true);
             LabelAt(g,Recovering?"恢复时剩余额度须高于 "+reserve.Value+"%。":Timed?"达到保留值后等额度重置，截止前可自动继续。":"剩余 ≤ "+reserve.Value+"% 停止发起下一轮，已开始的不受影响。",12.5f,Sub,28,reserveTop+74,544,20);
             LabelAt(g,hintText,12.5f,hintError?ErrorColor:chats.CheckedCount>0?Lilac:Sub,28,footerTop,296,44);

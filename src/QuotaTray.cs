@@ -16,7 +16,7 @@ using System.Windows.Forms;
 
 internal static partial class QuotaTray
 {
-    private const string AppVersion = "1.0.2";
+    private const string AppVersion = "1.0.3";
     private static readonly JavaScriptSerializer Json = new JavaScriptSerializer();
 
     private sealed class Limit
@@ -230,7 +230,25 @@ internal static partial class QuotaTray
         }
     }
 
-    [DllImport("user32.dll")] static extern bool SetProcessDPIAware(); [STAThread]
+    [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
+    [DllImport("user32.dll")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
+    [DllImport("user32.dll")] static extern IntPtr MonitorFromPoint(Point point,int flags);
+    [DllImport("shcore.dll")] static extern int GetDpiForMonitor(IntPtr monitor,int type,out uint x,out uint y);
+    static bool perMonitor;
+    static void EnableDpi(){
+        try{perMonitor=SetThreadDpiAwarenessContext(new IntPtr(-4))!=IntPtr.Zero;}
+        catch(EntryPointNotFoundException){}
+        if(!perMonitor)SetProcessDPIAware();
+    }
+    // Keep the compact 600 x 696 layout at 100–125%, scale up on denser displays.
+    static float LayoutScale(float dpi){return Math.Max(1f,dpi/120f);}
+    static float MonitorScale(Rectangle area){
+        uint dpi,vertical;
+        var center=new Point(area.Left+area.Width/2,area.Top+area.Height/2);
+        if(perMonitor&&GetDpiForMonitor(MonitorFromPoint(center,2),0,out dpi,out vertical)==0)return LayoutScale(dpi);
+        using(var g=Graphics.FromHwnd(IntPtr.Zero))return LayoutScale(g.DpiX);
+    }
+    [STAThread]
     private static void Main(string[] args)
     {
         if (args.Contains("--check"))
@@ -254,7 +272,7 @@ internal static partial class QuotaTray
         using (var instance = new Mutex(true, @"Local\CodexQuotaNumberTray", out first))
         {
             if (!first) return;
-            SetProcessDPIAware(); Application.EnableVisualStyles(); Application.ThreadException += delegate {
+            EnableDpi(); Application.EnableVisualStyles(); Application.ThreadException += delegate {
                 if(schedules.Count>0)StopSchedule("发生错误，已停止续作");
                 else EndWatch("发生错误，已停止续作");
             };

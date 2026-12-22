@@ -8,8 +8,9 @@ using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
 internal static partial class QuotaTray {
-    sealed class ProjectPicker:Control {
-        readonly float s; readonly List<string> items=new List<string>();
+    sealed class ProjectPicker:Control,IScaleControl {
+        public void SetScale(float scale){s=scale;}
+        float s; readonly List<string> items=new List<string>();
         int selected=-1; bool over;
         public event EventHandler SelectedIndexChanged;
         public ProjectPicker(float scale){
@@ -46,10 +47,10 @@ internal static partial class QuotaTray {
             var g=e.Graphics;g.Clear(BackColor);g.SmoothingMode=SmoothingMode.AntiAlias;
             Pill(g,over||Focused?Color.FromArgb(63,58,76):PanelColor,0,0,Width,Height,14*s);
             if(Focused)Ring(g,Lilac,0.8f,0.8f,Width-1.6f,Height-1.6f,14*s,1.6f*s);
-            using(var f=new Font("Microsoft YaHei UI",11.5f*s,FontStyle.Regular,GraphicsUnit.Pixel))
+            using(var f=UiFont(13,s,FontStyle.Regular))
                 TextRenderer.DrawText(g,"项目",f,new Rectangle((int)(16*s),(int)(4*s),(int)(Width-56*s),(int)(18*s)),Focused?Lilac:Sub,
                     TextFormatFlags.Left|TextFormatFlags.VerticalCenter|TextFormatFlags.NoPrefix|TextFormatFlags.NoPadding);
-            using(var f=new Font("Microsoft YaHei UI",15f*s,FontStyle.Regular,GraphicsUnit.Pixel)){
+            using(var f=UiFont(15,s,FontStyle.Regular)){
                 string text=SelectedItem??"没有可用项目";
                 TextRenderer.DrawText(g,text,f,new Rectangle((int)(16*s),(int)(22*s),(int)(Width-54*s),(int)(26*s)),SelectedItem==null?Muted:Ink,
                     TextFormatFlags.Left|TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis|TextFormatFlags.NoPrefix|TextFormatFlags.NoPadding);
@@ -63,8 +64,9 @@ internal static partial class QuotaTray {
             }
         }
     }
-    sealed class ChoiceChip:RadioButton {
-        readonly float s; bool over;
+    sealed class ChoiceChip:RadioButton,IScaleControl {
+        public void SetScale(float scale){s=scale;}
+        float s; bool over;
         readonly int side;
         public ChoiceChip(string label,float scale,int position=0){
             side=position;
@@ -111,7 +113,7 @@ internal static partial class QuotaTray {
                 else Pill(g,shown,side<0?0:-Height,0,Width+Height,Height,Height/2f);
             }
             if(Focused&&ShowFocusCues)Ring(g,Lilac,2*s,2*s,Width-4*s,Height-4*s,Height/2f-2*s,1.8f*s);
-            using(var f=new Font("Microsoft YaHei UI",14.5f*s,Checked?FontStyle.Bold:FontStyle.Regular,GraphicsUnit.Pixel)){
+            using(var f=UiFont(15,s,Checked?FontStyle.Bold:FontStyle.Regular)){
                 var rect=ClientRectangle;
                 if(Checked){
                     int w=TextRenderer.MeasureText(g,Text,f,Size.Empty,TextFormatFlags.NoPadding).Width;
@@ -123,8 +125,9 @@ internal static partial class QuotaTray {
             }
         }
     }
-    sealed class CheckChip:CheckBox {
-        readonly float s; bool over;
+    sealed class CheckChip:CheckBox,IScaleControl {
+        public void SetScale(float scale){s=scale;}
+        float s; bool over;
         public CheckChip(string label,float scale){
             s=scale;Text=label;AutoSize=false;FlatStyle=FlatStyle.Flat;FlatAppearance.BorderSize=0;UseVisualStyleBackColor=false;BackColor=Surface;ForeColor=Ink;Cursor=Cursors.Hand;
             SetStyle(ControlStyles.UserPaint|ControlStyles.AllPaintingInWmPaint|ControlStyles.OptimizedDoubleBuffer|ControlStyles.ResizeRedraw,true);
@@ -142,14 +145,15 @@ internal static partial class QuotaTray {
                     g.DrawLines(pen,new[]{new PointF(x+5.2f*s,y+11.2f*s),new PointF(x+9.4f*s,y+15.4f*s),new PointF(x+16.8f*s,y+7.2f*s)});
                 }
             }else Ring(g,over?Lilac:CheckOutline,x,y,side,side,6*s,1.9f*s);
-            using(var f=new Font("Microsoft YaHei UI",14.5f*s,FontStyle.Regular,GraphicsUnit.Pixel))
+            using(var f=UiFont(15,s,FontStyle.Regular))
                 TextRenderer.DrawText(g,Text,f,new Rectangle((int)(x+side+10*s),0,Math.Max(1,Width-(int)(x+side+10*s)),Height),Enabled?Ink:Muted,
                     TextFormatFlags.Left|TextFormatFlags.VerticalCenter|TextFormatFlags.NoPrefix|TextFormatFlags.NoPadding);
             if(Focused&&ShowFocusCues)Ring(g,Lilac,1*s,1*s,Width-2*s,Height-2*s,12*s,1.6f*s);
         }
     }
-    sealed class Stepper:Control {
-        readonly float s; readonly int min,max; int value;
+    sealed class Stepper:Control,IScaleControl {
+        public void SetScale(float scale){s=scale;}
+        float s; readonly int min,max; int value;
         bool overMinus,overPlus,downMinus,downPlus;
         public event EventHandler ValueChanged;
         public Stepper(int minimum,int maximum,int initial,float scale){
@@ -209,15 +213,16 @@ internal static partial class QuotaTray {
                 g.DrawLine(p,Width-d/2-7*s,cy,Width-d/2+7*s,cy);
                 g.DrawLine(p,Width-d/2,cy-7*s,Width-d/2,cy+7*s);
             }
-            using(var f=new Font("Microsoft YaHei UI",16.5f*s,FontStyle.Bold,GraphicsUnit.Pixel))
+            using(var f=UiFont(17,s,FontStyle.Bold))
                 TextRenderer.DrawText(g,value.ToString(CultureInfo.InvariantCulture),f,
                     new Rectangle((int)(d+2*s),0,Math.Max(1,Width-(int)(2*d+4*s)),Height),Lilac,
                     TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|TextFormatFlags.NoPrefix|TextFormatFlags.NoPadding);
             if(Focused&&ShowFocusCues)Ring(g,Lilac,1*s,1*s,Width-2*s,Height-2*s,12*s,1.6f*s);
         }
     }
-    sealed class ValueSlider:Control {
-        readonly float s; readonly int min,max; int value; bool dragging;
+    sealed class ValueSlider:Control,IScaleControl {
+        public void SetScale(float scale){s=scale;}
+        float s; readonly int min,max; int value; bool dragging;
         public event EventHandler ValueChanged;
         public ValueSlider(int minimum,int maximum,int initial,float scale){
             s=scale;min=minimum;max=maximum;value=Math.Min(max,Math.Max(min,initial));
@@ -272,13 +277,14 @@ internal static partial class QuotaTray {
             if(Focused&&ShowFocusCues)Ring(g,Lilac,1*s,1*s,Width-2*s,Height-2*s,20*s,1.5f*s);
         }
     }
-    sealed class TimeField:Control {
-        readonly float s; readonly TextBox input; DateTime value; bool valid;
-        public event EventHandler ValueChanged;
+    sealed class TimeField:Control,IScaleControl {
+        public void SetScale(float scale){s=scale;var old=input.Font;input.Font=UiFont(15,s);old.Dispose();PositionInput();}
+        float s; readonly TextBox input; DateTime value; bool valid;
+        public event EventHandler ValueChanged,DropDownRequested;
         public TimeField(DateTime initial,float scale){
             s=scale;value=initial;valid=true;BackColor=Surface;TabStop=false;
             SetStyle(ControlStyles.UserPaint|ControlStyles.AllPaintingInWmPaint|ControlStyles.OptimizedDoubleBuffer|ControlStyles.ResizeRedraw,true);
-            input=new TextBox{BorderStyle=BorderStyle.None,BackColor=PanelColor,ForeColor=Ink,Font=new Font("Microsoft YaHei UI",15f*s,FontStyle.Regular,GraphicsUnit.Pixel),AutoSize=false,TextAlign=HorizontalAlignment.Left,Text=initial.ToString("yyyy-MM-dd HH:mm",CultureInfo.InvariantCulture)};
+            input=new TextBox{BorderStyle=BorderStyle.None,BackColor=PanelColor,ForeColor=Ink,Font=UiFont(15,s,FontStyle.Regular),AutoSize=false,TextAlign=HorizontalAlignment.Left,Text=initial.ToString("yyyy-MM-dd HH:mm",CultureInfo.InvariantCulture)};
             input.AccessibleName="截止时间（本机时间）";Controls.Add(input);
             input.TextChanged+=delegate{
                 DateTime parsed;
@@ -287,39 +293,53 @@ internal static partial class QuotaTray {
                 var changed=ValueChanged;if(changed!=null)changed(this,EventArgs.Empty);
             };
             input.GotFocus+=delegate{Invalidate();};input.LostFocus+=delegate{Invalidate();};
-            Cursor=Cursors.IBeam;
+            input.KeyDown+=delegate(object sender,KeyEventArgs e){
+                if(e.KeyData==(Keys.Alt|Keys.Down)||e.KeyCode==Keys.F4){
+                    e.SuppressKeyPress=true;
+                    RequestDropDown();
+                }
+            };
+            Cursor=Cursors.Hand;
+        }
+        void RequestDropDown(){
+            var handler=DropDownRequested;
+            if(handler!=null)handler(this,EventArgs.Empty);
         }
         public bool Valid{get{return valid;}}
         public DateTime Value{get{return value;}}
-        public void SetValue(DateTime next){value=next;input.Text=next.ToString("yyyy-MM-dd HH:mm",CultureInfo.InvariantCulture);}
+        public void SetValue(DateTime next){input.Text=next.ToString("yyyy-MM-dd HH:mm",CultureInfo.InvariantCulture);}
         public void SetText(string text){input.Text=text;}
         public void FocusInput(){input.Focus();input.SelectAll();}
-        void PositionInput(){input.SetBounds((int)(16*s),(int)(23*s),Math.Max(1,Width-(int)(56*s)),Math.Max(1,(int)(24*s)));}
+        void PositionInput(){input.SetBounds((int)(16*s),(int)(23*s),Math.Max(1,Width-(int)(96*s)),Math.Max(1,(int)(24*s)));}
         protected override void OnResize(EventArgs e){base.OnResize(e);if(input!=null)PositionInput();}
-        protected override void OnMouseDown(MouseEventArgs e){input.Focus();base.OnMouseDown(e);}
+        protected override void OnMouseClick(MouseEventArgs e){base.OnMouseClick(e);if(e.Button==MouseButtons.Left)RequestDropDown();}
         protected override void OnPaint(PaintEventArgs e){
             var g=e.Graphics;g.Clear(BackColor);g.SmoothingMode=SmoothingMode.AntiAlias;
             Pill(g,PanelColor,0,0,Width,Height,14*s);
             if(input.Focused)Ring(g,Lilac,0.8f,0.8f,Width-1.6f,Height-1.6f,14*s,1.6f*s);
-            using(var f=new Font("Microsoft YaHei UI",11.5f*s,FontStyle.Regular,GraphicsUnit.Pixel))
+            using(var f=UiFont(13,s,FontStyle.Regular))
                 TextRenderer.DrawText(g,"截止时间（本机时间）",f,new Rectangle((int)(16*s),(int)(4*s),(int)(Width-56*s),(int)(18*s)),input.Focused?Lilac:Sub,
                     TextFormatFlags.Left|TextFormatFlags.VerticalCenter|TextFormatFlags.NoPrefix|TextFormatFlags.NoPadding);
-            float cx=Width-28*s, cy=Height/2f+2*s;
+            float cx=Width-58*s, cy=Height/2f+2*s;
             using(var p=new Pen(Sub,1.8f*s)){
                 p.StartCap=p.EndCap=LineCap.Round;
+                p.LineJoin=LineJoin.Round;p.Color=Lilac;
+                g.DrawLines(p,new[]{new PointF(cx+24*s,cy-3*s),new PointF(cx+30*s,cy+3*s),new PointF(cx+36*s,cy-3*s)});
+                p.Color=Sub;
                 g.DrawEllipse(p,cx-7*s,cy-7*s,14*s,14*s);
                 g.DrawLine(p,cx,cy-3*s,cx,cy);
                 g.DrawLine(p,cx,cy,cx+4*s,cy+2*s);
             }
         }
     }
-    sealed class LinkButton:Control {
-        readonly float s; bool over;
+    sealed class LinkButton:Control,IScaleControl {
+        public void SetScale(float scale){s=scale;}
+        float s; bool over;
         public LinkButton(string label,float scale){
             s=scale;Text=label;TabStop=true;BackColor=Surface;ForeColor=Lilac;Cursor=Cursors.Hand;
             SetStyle(ControlStyles.UserPaint|ControlStyles.AllPaintingInWmPaint|ControlStyles.OptimizedDoubleBuffer|ControlStyles.ResizeRedraw|ControlStyles.Selectable,true);
             AccessibleRole=AccessibleRole.Link;
-            using(var f=new Font("Microsoft YaHei UI",11.5f*s,FontStyle.Regular,GraphicsUnit.Pixel))
+            using(var f=UiFont(13,s,FontStyle.Regular))
                 PreferredWidth=TextRenderer.MeasureText(label,f,new Size(int.MaxValue,int.MaxValue),TextFormatFlags.NoPadding).Width+(int)(12*s);
         }
         public int PreferredWidth{get;private set;}
@@ -335,7 +355,7 @@ internal static partial class QuotaTray {
             var g=e.Graphics;g.Clear(BackColor);g.SmoothingMode=SmoothingMode.AntiAlias;
             if(Focused&&ShowFocusCues)Ring(g,Lilac,1*s,1*s,Width-2*s,Height-2*s,9*s,1.4f*s);
             Color ink=over?Color.FromArgb(227,217,255):Lilac;
-            using(var f=new Font("Microsoft YaHei UI",11.5f*s,FontStyle.Regular,GraphicsUnit.Pixel)){
+            using(var f=UiFont(13,s,FontStyle.Regular)){
                 TextRenderer.DrawText(g,Text,f,ClientRectangle,ink,TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|TextFormatFlags.NoPrefix|TextFormatFlags.NoPadding);
                 if(over){
                     int tw=TextRenderer.MeasureText(g,Text,f,new Size(int.MaxValue,int.MaxValue),TextFormatFlags.NoPadding).Width;
@@ -344,8 +364,9 @@ internal static partial class QuotaTray {
             }
         }
     }
-    sealed class CloseChip:Control {
-        readonly float s; bool over,down;
+    sealed class CloseChip:Control,IScaleControl {
+        public void SetScale(float scale){s=scale;}
+        float s; bool over,down;
         public CloseChip(float scale){
             s=scale;TabStop=false;BackColor=Surface;Cursor=Cursors.Hand;AccessibleName="关闭";AccessibleRole=AccessibleRole.PushButton;
             SetStyle(ControlStyles.UserPaint|ControlStyles.AllPaintingInWmPaint|ControlStyles.OptimizedDoubleBuffer|ControlStyles.ResizeRedraw,true);
@@ -367,11 +388,12 @@ internal static partial class QuotaTray {
             }
         }
     }
-    sealed class SessionList:ListBox {
+    sealed class SessionList:ListBox,IScaleControl {
+        public void SetScale(float scale){s=scale;itemHeight=(int)Math.Round(52*s);ItemHeight=itemHeight;scroll.SetScale(s);}
         const int GWL_STYLE=-16, WS_VSCROLL=0x00200000;
         [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr hWnd,int nIndex);
         [DllImport("user32.dll")] static extern int SetWindowLong(IntPtr hWnd,int nIndex,int dwNewLong);
-        readonly float s; readonly int itemHeight; readonly ListScroll scroll; readonly HashSet<int> checks=new HashSet<int>(); List<Watch> rows; int hot=-1;
+        float s; int itemHeight; readonly ListScroll scroll; readonly HashSet<int> checks=new HashSet<int>(); List<Watch> rows; int hot=-1;
         public event EventHandler CheckedChanged;
         public SessionList(float scale){
             s=scale;DrawMode=DrawMode.OwnerDrawFixed;BorderStyle=BorderStyle.None;BackColor=PanelColor;ForeColor=Ink;
@@ -443,7 +465,7 @@ internal static partial class QuotaTray {
             if(title.Length==0)title=(Items[e.Index] as string)??"";
             float textX=boxX+side+12*s, contentRight=b.Right-24*s;
             float limitX=contentRight;
-            using(var f=new Font("Microsoft YaHei UI",11.5f*s,FontStyle.Regular,GraphicsUnit.Pixel)){
+            using(var f=UiFont(13,s,FontStyle.Regular)){
                 string status=w!=null&&w.Turn!=null?"运行":"空闲";
                 Color bg=w!=null&&w.Turn!=null?Color.FromArgb(66,52,36):Color.FromArgb(40,58,48);
                 Color fg=w!=null&&w.Turn!=null?Color.FromArgb(244,203,152):Color.FromArgb(157,211,173);
@@ -455,14 +477,14 @@ internal static partial class QuotaTray {
             }
             float avail=Math.Max(8*s,limitX-textX);
             if(suffix.Length>0){
-                using(var f=new Font("Microsoft YaHei UI",15f*s,FontStyle.Regular,GraphicsUnit.Pixel))
-                    TextRenderer.DrawText(g,title,f,new Rectangle((int)textX,(int)(b.Y+6*s),(int)avail,(int)(22*s)),Ink,
+                using(var f=UiFont(15,s,FontStyle.Regular))
+                    TextRenderer.DrawText(g,title,f,new Rectangle((int)textX,(int)(b.Y+2*s),(int)avail,(int)(26*s)),Ink,
                         TextFormatFlags.Left|TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis|TextFormatFlags.NoPrefix|TextFormatFlags.NoPadding);
-                using(var f=new Font("Microsoft YaHei UI",11f*s,FontStyle.Regular,GraphicsUnit.Pixel))
-                    TextRenderer.DrawText(g,suffix,f,new Rectangle((int)textX,(int)(b.Y+27*s),(int)avail,(int)(17*s)),Muted,
+                using(var f=UiFont(12,s,FontStyle.Regular))
+                    TextRenderer.DrawText(g,suffix,f,new Rectangle((int)textX,(int)(b.Y+25*s),(int)avail,(int)(24*s)),Muted,
                         TextFormatFlags.Left|TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis|TextFormatFlags.NoPrefix|TextFormatFlags.NoPadding);
             }else{
-                using(var f=new Font("Microsoft YaHei UI",15f*s,FontStyle.Regular,GraphicsUnit.Pixel))
+                using(var f=UiFont(15,s,FontStyle.Regular))
                     TextRenderer.DrawText(g,title,f,new Rectangle((int)textX,b.Y,(int)avail,b.Height),Ink,
                         TextFormatFlags.Left|TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis|TextFormatFlags.NoPrefix|TextFormatFlags.NoPadding);
             }
@@ -502,8 +524,9 @@ internal static partial class QuotaTray {
             if(scroll!=null)scroll.Invalidate();
         }
     }
-    sealed class ListScroll:Control {
-        readonly SessionList owner; readonly float s; bool dragging,over; float grab;
+    sealed class ListScroll:Control,IScaleControl {
+        public void SetScale(float scale){s=scale;}
+        readonly SessionList owner; float s; bool dragging,over; float grab;
         public ListScroll(SessionList list,float scale){
             owner=list;s=scale;BackColor=PanelColor;TabStop=false;
             SetStyle(ControlStyles.UserPaint|ControlStyles.AllPaintingInWmPaint|ControlStyles.OptimizedDoubleBuffer|ControlStyles.ResizeRedraw,true);
@@ -557,9 +580,10 @@ internal static partial class QuotaTray {
         }
     }
     sealed class ProjectPopup:Form {
-        readonly IList<string> items; readonly float s; readonly int rowHeight=44,pad=8;
+        readonly IList<string> items; float s; readonly int rowHeight=44,pad=8;
         int hot,top,chosen=-1;
         public int ChosenIndex{get{return chosen;}}
+        public IList<string> Details;
         public ProjectPopup(IList<string> list,int current,int width,float scale){
             items=list;s=scale;Text="选择项目";FormBorderStyle=FormBorderStyle.None;ShowInTaskbar=false;
             StartPosition=FormStartPosition.Manual;BackColor=Surface;ForeColor=Ink;KeyPreview=true;
@@ -621,7 +645,6 @@ internal static partial class QuotaTray {
         }
         protected override void OnPaint(PaintEventArgs e){
             base.OnPaint(e);var g=e.Graphics;g.ScaleTransform(s,s);g.SmoothingMode=SmoothingMode.AntiAlias;
-            g.TextRenderingHint=System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
             float w=Width/s;
             using(var pen=new Pen(Color.FromArgb(94,86,116),1.2f))using(var path=Round(new RectangleF(0.6f,0.6f,w-1.2f,Height/s-1.2f),16))
                 g.DrawPath(pen,path);
@@ -629,7 +652,8 @@ internal static partial class QuotaTray {
                 int index=top+row;if(index>=items.Count)break;
                 float y=pad+row*rowHeight;
                 if(index==hot)Pill(g,HoverColor,8,y,w-16,rowHeight,12);
-                LabelAt(g,items[index],13.5f,index==hot||index==chosen?Ink:Sub,24,y,w-72,rowHeight);
+                LabelAt(g,items[index],15,index==hot||index==chosen?Ink:Sub,24,y,w-72,rowHeight);
+                if(Details!=null)LabelAt(g,Details[index],14,Lilac,w-228,y,184,rowHeight,false,true);
                 if(index==chosen){
                     float cx=w-30,cy=y+rowHeight/2f;
                     using(var pen=new Pen(Lilac,2.2f)){

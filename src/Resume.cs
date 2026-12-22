@@ -31,7 +31,8 @@ internal static partial class QuotaTray {
  }
  static readonly string Home=Environment.GetEnvironmentVariable("CODEX_HOME") ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),".codex");
  sealed class Watch {
-    public string FileName,ThreadId,Turn,Label,StopReason;
+    public string FileName,ThreadId,Turn,Label,StopReason,PreviousReply;
+    public bool AutoTurn;
     public long Offset;
     public DateTimeOffset Until=DateTimeOffset.UtcNow.AddDays(8);
     public Ticket Gate=new Ticket();
@@ -145,8 +146,20 @@ internal static partial class QuotaTray {
      armed=null;stateLabel.Text=msg;RefreshMenuState();
  }
  const string Sent="已提交一次，请查看原会话";
- const string ResumePrompt="请接着完成当前任务，遵循原有指令和权限边界，避免重复操作。任务已完成时请停止。";
- const string RecoveryPrompt="请先检查额度耗尽前的进度，再继续。遵循原有指令和权限边界，避免重复操作。任务已完成或取消时请停止。";
+ const string StopMarker="[RELAY_STOP]";
+ const string PlanPrompt="遵循原有指令和权限边界，先核对本会话已获授权的完整规划、任务清单、验收标准和实际进度，避免重复操作。"+
+    "子任务或阶段完成后，继续执行规划中下一项可推进的工作，包括未完成的验收。没有明确规划时仅继续原任务，不扩大范围。";
+ const string ResumePrompt=PlanPrompt+
+    "仅当授权范围内的工作和验收全部完成、用户已取消，或确实没有可继续的工作且需要用户决定、补充信息或授权时，说明原因并在回复末尾单独一行写 "+StopMarker+"。仅完成一个专项时不要写此标记。";
+ const string RecoveryPrompt="请从额度耗尽前的进度恢复。"+PlanPrompt+"若整体已完成、已取消或确实受阻，请停止并说明原因。";
+ static bool RequestsStop(string reply){
+    int newline=reply.LastIndexOf('\n');
+    if(reply.Substring(newline+1).Trim()==StopMarker)return true;
+    // A closing clause can refer to a subtask. Only accept unambiguous standalone replies.
+    string text=reply.TrimEnd('。','！','!','.',' ','\r','\n','*').TrimStart('*');
+    return text=="整体规划已完成"||text=="全部规划已完成"||text=="项目整体已完成"||
+        text=="已停止续作"||text=="停止续作";
+ }
  static string SendOnce(Watch a){
     try{
         var exe=CodexExecutable();
@@ -212,7 +225,7 @@ internal static partial class QuotaTray {
                 var id=Field(p,"turn_id");
                 if(!a.Queued)return Interrupted(a,"检测到其他回合");
                 if(a.Turn!=null||!Valid(id)||id==a.Previous)return false;
-                a.Turn=id;a.Queued=false;a.ExpectText=true;
+                a.Turn=id;a.Queued=false;a.ExpectText=true;a.AutoTurn=true;
             }
             if(kind=="item_completed" && Field(Child(p,"item"),"type")=="UserMessage"){
                 object parts;
@@ -230,7 +243,15 @@ internal static partial class QuotaTray {
                     if(Field(err as Map,"codex_error_info")!="usage_limit_exceeded")return Interrupted(a,"本轮执行出错");
                     if(!a.Timed)return Interrupted(a,"额度已耗尽");
                     a.Failed=true;
-                }else if(!a.Failed&&string.IsNullOrWhiteSpace(Field(p,"last_agent_message")))return false;
+                }else if(!a.Failed){
+                    var reply=(Field(p,"last_agent_message")??"").Trim();
+                    if(reply.Length==0)return false;
+                    if(RequestsStop(reply))return Interrupted(a,"会话已要求结束续作");
+                    if(a.AutoTurn){
+                        if(reply.Length>=12&&reply==a.PreviousReply)return Interrupted(a,"连续两轮回复相同，结束续作");
+                        a.PreviousReply=reply;
+                    }
+                }
                 a.Previous=a.Turn;a.Turn=null;
             }
         }
@@ -442,7 +463,7 @@ internal static partial class QuotaTray {
         }
         if(!schedules.Contains(run))continue;
         if(list.Count==0){
-            StopRun(run,run.StoppedCount>0?run.LastStop+"，已停止":"最后一轮已完成");
+            StopRun(run,run.StoppedCount>0?run.LastStop:"最后一轮已完成");
             continue;
         }
         run.Ready=ready;
